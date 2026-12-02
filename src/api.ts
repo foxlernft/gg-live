@@ -31,6 +31,29 @@ async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Prom
   return v;
 }
 
+// ---- net-worth lead history per live match (polled in the background, kept in memory) ----
+const history = new Map<string, { at: number; pts: { gt: number; lead: number }[] }>();
+let liveCache: Awaited<ReturnType<typeof fetchLiveGames>> = [];
+async function pollLive() {
+  try {
+    liveCache = await fetchLiveGames();
+    const now = Date.now();
+    for (const g of liveCache) {
+      const h = history.get(g.matchId) ?? { at: now, pts: [] };
+      const last = h.pts[h.pts.length - 1];
+      if (!last || last.gt !== g.gameTimeSec) h.pts.push({ gt: g.gameTimeSec, lead: g.radiantLead });
+      if (h.pts.length > 600) h.pts.shift();
+      h.at = now;
+      history.set(g.matchId, h);
+    }
+    for (const [id, h] of history) if (now - h.at > 3 * 3600_000) history.delete(id);
+  } catch {
+    /* keep last cache */
+  }
+}
+pollLive();
+setInterval(pollLive, 20_000);
+
 function readJournal(): { markets: any[] } {
   try {
     return JSON.parse(fs.readFileSync(journalPath, "utf8"));
@@ -91,7 +114,11 @@ const server = http.createServer(async (req, res) => {
       const m = (await cached("markets", 5_000, marketsWithPrices)).find((x: any) => x.market === pda);
       return m ? send(res, 200, m) : send(res, 404, { error: "not found" });
     }
-    if (p === "/api/live") return send(res, 200, { games: await cached("live", 20_000, fetchLiveGames) });
+    if (p === "/api/live") return send(res, 200, { games: liveCache });
+    if (p.startsWith("/api/history/")) {
+      const id = p.split("/")[3];
+      return send(res, 200, { match_id: id, points: history.get(id)?.pts ?? [] });
+    }
     if (p === "/api/stats") {
       const ms = readJournal().markets;
       const by = (s: string) => ms.filter((m: any) => m.status === s).length;
