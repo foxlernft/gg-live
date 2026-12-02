@@ -1,0 +1,306 @@
+/**
+ * GG Live Markets bot.
+ *  LIVE      "Radiant leads in net worth at 20:00?" — opened early in a live game, closes before 20:00
+ *  PRE-MATCH map 1 of scheduled series: first blood, Roshan before 20:00, total kills, first tower —
+ *            opened up to GG_PRE_LEAD_SEC before the start, trading closes at the scheduled start
+ *  Then: link pre-match markets to the real game by team names, resolve from game data, publish an
+ *  on-chain receipt (SPL Memo with sha256 of the evidence), recover seed liquidity, and write
+ *  data/<cluster>-journal.json for the app / public stats page.
+ *
+ * Run:  GG_CLUSTER=devnet npm run bot        (add --once for a single cycle)
+ */
+import { PublicKey } from "@solana/web3.js";
+import { BN } from "@anchor-lang/core";
+import { mapAnchorError } from "@pm-amm/sdk";
+import { cfg, loadKeypair } from "./config";
+import { makeClient, sendMemo, sha256Hex, txUrl, accountUrl, usdcBalance } from "./chain";
+import { fetchLiveGames, fetchPostMatch, type LiveGame, type PostMatch } from "./feed/opendota";
+import { fetchUpcoming, sameTeam, type Scheduled } from "./feed/schedule";
+import { decide, decidePre, linkGame, marketName, planOpen, preName, seedPriceBps, PRE_KINDS, type Decision, type PreKind } from "./logic";
+import { load, save, type MarketRec } from "./store";
+
+type State = ReturnType<typeof load>;
+
+const now = () => Math.floor(Date.now() / 1000);
+const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
+const errMsg = (e: unknown) => {
+  const m = mapAnchorError(e);
+  return m ? `${m.name} (${m.code})` : e instanceof Error ? e.message : String(e);
+};
+
+const kp = loadKeypair();
+const client = makeClient(kp);
+
+let schedule: Scheduled[] = [];
+let scheduleAt = 0;
+
+// ---------------- budget ----------------
+
+function budget(state: State) {
+  const active = Object.values(state.markets).filter((m) => m.status === "open" || m.status === "closed");
+  return {
+    openCount: Object.values(state.markets).filter((m) => m.status === "open").length,
+    seedLocked: active.reduce((s, m) => s + m.seedUsdc, 0),
+  };
+}
+
+async function canSeed(state: State): Promise<boolean> {
+  const b = budget(state);
+  if (b.openCount >= cfg.maxOpenMarkets) return false;
+  if (b.seedLocked + cfg.seedUsdc > cfg.maxSeedTotalUsdc) {
+    log("seed budget reached");
+    return false;
+  }
+  const bal = await usdcBalance(client, kp.publicKey);
+  if (bal < cfg.seedUsdc) {
+    log(`USDC balance ${bal} < seed ${cfg.seedUsdc}; top up (devnet: npm run faucet)`);
+    return false;
+  }
+  return true;
+}
+
+async function create(name: string, durationSecs: number, initialPriceBps: number) {
+  const r = await client.send.createMarket({ name, durationSecs, initialPriceBps, depositUsdc: cfg.seedUsdc });
+  const acc = await client.fetchMarket(new PublicKey(r.marketPda));
+  return { ...r, endTs: acc ? Number(acc.endTs.toString()) : now() + durationSecs };
+}
+
+// ---------------- open ----------------
+
+async function openLive(state: State, games: LiveGame[]) {
+  for (const g of games) {
+    const key = `${g.matchId}:nw20`;
+    if (state.markets[key]) continue;
+    const plan = planOpen(g, cfg);
+    if (!plan.ok || !plan.durationSecs) continue;
+    if (!(await canSeed(state))) return;
+
+    const name = marketName(g.radiantName, g.direName, cfg.checkpointSec);
+    const initialPriceBps = seedPriceBps(g.radiantLead, cfg.checkpointSec - g.gameTimeSec, cfg.sigmaGold);
+    try {
+      const r = await create(name, plan.durationSecs, initialPriceBps);
+      state.markets[key] = {
+        key, kind: "nw20", matchId: g.matchId, leagueId: g.leagueId, marketPda: r.marketPda, marketId: r.marketId,
+        name, radiant: g.radiantName, dire: g.direName, checkpointSec: cfg.checkpointSec, openedAt: now(),
+        openGameTimeSec: g.gameTimeSec, openRadiantLead: g.radiantLead, initialPriceBps, endTs: r.endTs,
+        seedUsdc: cfg.seedUsdc, createSig: r.signature, status: "open", snapshots: [],
+      };
+      save(state);
+      log(`OPENED live ${name} | yes=${(initialPriceBps / 100).toFixed(1)}% | closes in ${plan.durationSecs}s  ${accountUrl(r.marketPda)}`);
+    } catch (e) {
+      log(`create failed (${key}): ${errMsg(e)}`);
+    }
+  }
+}
+
+async function refreshSchedule() {
+  if (!cfg.preEnabled || now() - scheduleAt < cfg.schedulePollSec) return;
+  try {
+    schedule = await fetchUpcoming();
+    scheduleAt = now();
+    log(`schedule: ${schedule.length} upcoming Dota series`);
+  } catch (e) {
+    log(`schedule error: ${errMsg(e)}`);
+    scheduleAt = now() - cfg.schedulePollSec + 120; // retry in 2 min
+  }
+}
+
+async function openPre(state: State) {
+  if (!cfg.preEnabled) return;
+  for (const s of schedule) {
+    const durationSecs = s.startTs - now() - cfg.closeBufferSec;
+    if (durationSecs < cfg.minDurationSec || s.startTs - now() > cfg.preOpenLeadSec) continue;
+    for (const kind of PRE_KINDS) {
+      const key = `${s.key}:${kind}`;
+      if (state.markets[key]) continue;
+      if (!(await canSeed(state))) return;
+      const name = preName(kind, s.teamA, s.teamB, cfg.preKillsLine);
+      const initialPriceBps = cfg.prePriceBps[kind] ?? 5000;
+      try {
+        const r = await create(name, durationSecs, initialPriceBps);
+        state.markets[key] = {
+          key, kind, matchId: "", eventKey: s.key, teamA: s.teamA, teamB: s.teamB, scheduledStart: s.startTs,
+          killsLine: kind === "kills" ? cfg.preKillsLine : undefined,
+          leagueId: 0, marketPda: r.marketPda, marketId: r.marketId, name, radiant: s.teamA, dire: s.teamB,
+          checkpointSec: 0, openedAt: now(), openGameTimeSec: 0, openRadiantLead: 0, initialPriceBps,
+          endTs: r.endTs, seedUsdc: cfg.seedUsdc, createSig: r.signature, status: "open", snapshots: [],
+        };
+        save(state);
+        log(`OPENED pre ${name} | yes=${initialPriceBps / 100}% | closes ${new Date(r.endTs * 1000).toISOString()}  ${accountUrl(r.marketPda)}`);
+      } catch (e) {
+        log(`create failed (${key}): ${errMsg(e)}`);
+      }
+    }
+  }
+}
+
+// ---------------- track ----------------
+
+function track(state: State, games: LiveGame[]) {
+  const byId = new Map(games.map((g) => [g.matchId, g]));
+  let changed = false;
+  for (const m of Object.values(state.markets)) {
+    if (m.status === "resolved" || m.status === "manual") continue;
+
+    // pre-match: link to the first live game of these two teams seen after the market opened
+    // (only within 75 min of the scheduled start, so a restarted bot never links map 2 by mistake)
+    if (m.kind !== "nw20" && !m.matchId && m.teamA && m.teamB && now() < (m.scheduledStart ?? 0) + 4500) {
+      const l = linkGame(m.teamA, m.teamB, games, sameTeam);
+      if (l) {
+        m.matchId = l.matchId;
+        m.sideA = l.sideA;
+        m.linkedAt = now();
+        m.linkedGameTimeSec = l.gameTimeSec;
+        // game already running while trading was still open -> outcome may have leaked: never auto-resolve
+        if (l.gameTimeSec > 0 && now() < m.endTs) {
+          m.note = `game started (t=${l.gameTimeSec}s) before trading closed — manual review`;
+        }
+        changed = true;
+        log(`LINKED ${m.name} -> match ${l.matchId}, ${m.teamA} = ${l.sideA}`);
+      }
+    }
+
+    // live: keep snapshots near the checkpoint
+    if (m.kind === "nw20") {
+      const g = byId.get(m.matchId);
+      if (!g || g.gameTimeSec < m.checkpointSec - 120) continue;
+      const last = m.snapshots[m.snapshots.length - 1];
+      if (last && last.gameTimeSec === g.gameTimeSec) continue;
+      m.snapshots.push({ gameTimeSec: g.gameTimeSec, radiantLead: g.radiantLead, fetchedAt: g.fetchedAt, raw: g.raw });
+      if (m.snapshots.length > 40) m.snapshots.shift();
+      changed = true;
+    }
+  }
+  if (changed) save(state);
+}
+
+// ---------------- resolve ----------------
+
+async function postFor(m: MarketRec): Promise<PostMatch | null> {
+  if (!m.matchId) return null;
+  if (m.lastPostCheck && now() - m.lastPostCheck < 300) return null;
+  m.lastPostCheck = now();
+  return fetchPostMatch(m.matchId);
+}
+
+async function decideFor(m: MarketRec): Promise<Decision> {
+  const since = now() - m.endTs;
+  if (m.kind === "nw20") {
+    const needPost = !m.snapshots.some((s) => s.gameTimeSec >= m.checkpointSec);
+    const post = needPost ? await postFor(m) : null;
+    return decide({ checkpointSec: m.checkpointSec, liveToleranceSec: cfg.liveToleranceSec, snapshots: m.snapshots, post, secondsSinceClose: since, giveUpSec: cfg.resolveGiveUpSec });
+  }
+  if (m.note) return { kind: "manual", reason: m.note };
+  if (!m.matchId) {
+    return since > cfg.resolveGiveUpSec ? { kind: "manual", reason: "series never seen live" } : { kind: "wait", reason: "not linked yet" };
+  }
+  const post = await postFor(m);
+  return decidePre({ kind: m.kind as PreKind, sideA: m.sideA ?? null, killsLine: m.killsLine ?? cfg.preKillsLine, post, secondsSinceClose: since, giveUpSec: cfg.resolveGiveUpSec });
+}
+
+function ruleText(m: MarketRec): string {
+  switch (m.kind) {
+    case "nw20": return `YES if Radiant net-worth lead > 0 at ${m.checkpointSec}s game time; if the game ends earlier, YES if Radiant won`;
+    case "fb": return `Map 1: YES if ${m.teamA} draws first blood`;
+    case "rosh20": return "Map 1: YES if Roshan is killed before 20:00 game time";
+    case "kills": return `Map 1: YES if total kills > ${m.killsLine}`;
+    case "tower1": return `Map 1: YES if ${m.teamA} destroys the first tower`;
+  }
+}
+
+async function resolveAll(state: State) {
+  for (const m of Object.values(state.markets)) {
+    if (m.status === "resolved" || m.status === "manual") continue;
+    if (now() < m.endTs) continue;
+    if (m.status === "open") {
+      m.status = "closed";
+      save(state);
+      log(`CLOSED trading: ${m.name}`);
+    }
+    const d = await decideFor(m);
+    if (d.kind === "wait") continue;
+    if (d.kind === "manual") {
+      m.status = "manual";
+      m.note = d.reason;
+      save(state);
+      log(`MANUAL REVIEW: ${m.name} — ${d.reason}`);
+      continue;
+    }
+    const evidence = { v: 1, rule: ruleText(m), market: m.marketPda, match_id: m.matchId, source: d.source, data: d.evidence };
+    const hash = sha256Hex(JSON.stringify(evidence));
+    try {
+      const resolveSig = await client.send.resolveMarket(new PublicKey(m.marketPda), d.side);
+      m.resolution = { side: d.side, source: d.source, evidence, sha256: hash, resolveSig, resolvedAt: now() };
+      m.status = "resolved";
+      save(state);
+      log(`RESOLVED ${m.name} -> ${d.side.toUpperCase()} (${d.source})  ${txUrl(resolveSig)}`);
+      try {
+        m.resolution.memoSig = await sendMemo(client, `gg-live v1|${m.kind}|match=${m.matchId}|market=${m.marketPda}|side=${d.side}|sha256=${hash}`);
+        save(state);
+      } catch (e) {
+        log(`  memo failed: ${errMsg(e)}`);
+      }
+      await recoverSeed(m);
+      save(state);
+    } catch (e) {
+      log(`resolve failed for ${m.name}: ${errMsg(e)}`);
+    }
+  }
+}
+
+/** Pull our seed liquidity back after resolution (best effort; each step independent). */
+async function recoverSeed(m: MarketRec) {
+  const market = new PublicKey(m.marketPda);
+  m.lp = m.lp || {};
+  try {
+    const pos = await client.fetchLpPosition(market, kp.publicKey);
+    const shares = pos ? new BN(pos.shares.toString()) : new BN(0);
+    if (shares.gtn(0)) m.lp.withdrawSig = await client.send.withdrawLiquidity(market, shares);
+  } catch (e) {
+    m.lp.error = `withdraw: ${errMsg(e)}`;
+  }
+  try {
+    m.lp.claimSig = await client.send.claimWinnings(market);
+  } catch (e) {
+    m.lp.error = `${m.lp.error ?? ""} claim: ${errMsg(e)}`.trim();
+  }
+  try {
+    m.lp.residualSig = await client.send.claimLpResiduals(market);
+  } catch {
+    /* nothing to claim is normal */
+  }
+}
+
+// ---------------- loop ----------------
+
+async function cycle() {
+  const state = load();
+  let games: LiveGame[] = [];
+  try {
+    games = await fetchLiveGames();
+  } catch (e) {
+    log(`live feed error: ${errMsg(e)}`);
+  }
+  await refreshSchedule();
+  track(state, games);
+  await resolveAll(state);
+  await openLive(state, games);
+  await openPre(state);
+}
+
+async function main() {
+  log(`GG live markets bot | cluster=${cfg.cluster} | authority=${kp.publicKey.toBase58()} | rpc=${cfg.rpc}`);
+  log(`live: checkpoint=${cfg.checkpointSec}s window=${cfg.openFromSec}-${cfg.openUntilSec}s | pre: ${cfg.preEnabled ? `on, lead ${cfg.preOpenLeadSec}s` : "off"} | seed=${cfg.seedUsdc} USDC`);
+  const once = process.argv.includes("--once");
+  for (;;) {
+    try {
+      await cycle();
+    } catch (e) {
+      log(`cycle error: ${errMsg(e)}`);
+    }
+    if (once) break;
+    await new Promise((r) => setTimeout(r, Math.max(15, cfg.pollSec) * 1000));
+  }
+}
+
+main();

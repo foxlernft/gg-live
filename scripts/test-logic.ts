@@ -1,0 +1,161 @@
+/** Offline tests for market rules: npm test */
+import assert from "assert";
+import { decide, decidePre, linkGame, marketName, planOpen, preName, seedPriceBps, type Snapshot } from "../src/logic";
+import { parseLive, parsePostMatch, type PostMatch } from "../src/feed/opendota";
+import { parseEvents, sameTeam } from "../src/feed/schedule";
+
+const O = { checkpointSec: 1200, openFromSec: 180, openUntilSec: 720, closeBufferSec: 60, minDurationSec: 300, requireLeague: true };
+let n = 0;
+const t = (name: string, fn: () => void) => { fn(); n++; console.log("ok -", name); };
+
+t("name fits 64 bytes and keeps format", () => {
+  const a = marketName("Team Spirit", "Tundra Esports", 1200);
+  assert.equal(a, "Dota: Team Spirit vs Tundra Esports NW lead @20:00?");
+  const long = marketName("Extremely Long Tier Two Team Name Gaming", "Another Ridiculously Long Squad Name", 1200);
+  assert.ok(Buffer.byteLength(long) <= 64, long);
+  assert.ok(long.endsWith("NW lead @20:00?"));
+  const cyr = marketName("Команда с очень длинным названием", "Ещё одна команда", 1200);
+  assert.ok(Buffer.byteLength(cyr) <= 64, cyr);
+});
+
+t("open window and duration", () => {
+  assert.equal(planOpen({ gameTimeSec: 100, leagueId: 5 }, O).ok, false);
+  assert.equal(planOpen({ gameTimeSec: 800, leagueId: 5 }, O).ok, false);
+  assert.equal(planOpen({ gameTimeSec: 300, leagueId: 0 }, O).ok, false);
+  const p = planOpen({ gameTimeSec: 300, leagueId: 5 }, O);
+  assert.ok(p.ok && p.durationSecs === 1200 - 300 - 60);
+  // trading must close before checkpoint in real time, and respect 5-min minimum
+  const late = planOpen({ gameTimeSec: 720, leagueId: 5 }, O);
+  assert.ok(late.ok && late.durationSecs! >= 300 && 720 + late.durationSecs! < 1200);
+});
+
+t("seed price follows the lead and is clamped", () => {
+  assert.equal(seedPriceBps(0, 900, 80), 5000);
+  const ahead = seedPriceBps(2000, 900, 80);
+  assert.ok(ahead > 5000 && ahead < 9000, String(ahead));
+  assert.equal(seedPriceBps(-2000, 900, 80), 10000 - ahead);
+  assert.equal(seedPriceBps(50000, 900, 80), 9000);
+  assert.equal(seedPriceBps(-50000, 900, 80), 1000);
+});
+
+const snap = (gt: number, lead: number): Snapshot => ({ gameTimeSec: gt, radiantLead: lead, fetchedAt: 0, raw: { game_time: gt, radiant_lead: lead } });
+const P = (o: Partial<PostMatch>): PostMatch => ({
+  durationSec: 2100, radiantWin: true, radiantName: null, direName: null, goldAdv: null, totalKills: null,
+  parsed: false, firstBlood: null, roshanKills: [], firstTower: null, ...o,
+});
+const base = { checkpointSec: 1200, liveToleranceSec: 60, secondsSinceClose: 120, giveUpSec: 10800 };
+
+t("resolve from first live snapshot in window", () => {
+  const d = decide({ ...base, snapshots: [snap(1150, 900), snap(1230, -300), snap(1210, 1500)], post: null });
+  assert.deepEqual([d.kind, (d as any).side, (d as any).source], ["resolve", "yes", "live"]);
+});
+
+t("tie resolves NO", () => {
+  const d = decide({ ...base, snapshots: [snap(1205, 0)], post: null });
+  assert.equal((d as any).side, "no");
+});
+
+t("snapshot outside tolerance -> post-match gold adv", () => {
+  const adv = Array.from({ length: 35 }, (_, i) => (i === 20 ? -1234 : 500));
+  const d = decide({ ...base, snapshots: [snap(1290, 999)], post: P({ durationSec: 2100, radiantWin: true, goldAdv: adv }) });
+  assert.deepEqual([d.kind, (d as any).side, (d as any).source], ["resolve", "no", "post_gold_adv"]);
+});
+
+t("game ended before checkpoint -> winner", () => {
+  const d = decide({ ...base, snapshots: [], post: P({ durationSec: 1100, radiantWin: false, goldAdv: [1, 2] }) });
+  assert.deepEqual([(d as any).side, (d as any).source], ["no", "post_winner"]);
+});
+
+t("wait, then manual review — never guess", () => {
+  assert.equal(decide({ ...base, snapshots: [], post: null }).kind, "wait");
+  assert.equal(decide({ ...base, snapshots: [], post: P({ durationSec: 2400, radiantWin: true, goldAdv: null }) }).kind, "wait");
+  assert.equal(decide({ ...base, secondsSinceClose: 20000, snapshots: [], post: null }).kind, "manual");
+});
+
+t("parse OpenDota /live rows", () => {
+  const rows = parseLive([
+    { match_id: 8123, league_id: 17000, game_time: 410, radiant_lead: 1500, team_name_radiant: "Spirit", team_name_dire: "Falcons", radiant_score: 5, dire_score: 3 },
+    { match_id: 8124, game_time: 100 }, // no radiant_lead -> dropped
+  ], 1000);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].matchId, "8123");
+  assert.equal(rows[0].radiantLead, 1500);
+});
+
+// ---------- pre-match ----------
+const match = {
+  duration: 2200, radiant_win: false, radiant_score: 31, dire_score: 27,
+  radiant_team: { name: "Team Spirit" }, dire_team: { name: "Tundra Esports" },
+  radiant_gold_adv: [0, 100, 300],
+  objectives: [
+    { time: 95, type: "CHAT_MESSAGE_FIRSTBLOOD", player_slot: 130, key: 2 },
+    { time: 560, type: "building_kill", key: "npc_dota_goodguys_tower1_bot" },
+    { time: 700, type: "building_kill", key: "npc_dota_badguys_tower1_top" },
+    { time: 1320, type: "CHAT_MESSAGE_ROSHAN_KILL", team: 3 },
+  ],
+};
+
+t("parse post-match objectives", () => {
+  const p = parsePostMatch(match)!;
+  assert.equal(p.parsed, true);
+  assert.deepEqual(p.firstBlood, { side: "dire", time: 95 });
+  assert.equal(p.firstTower!.lostBy, "radiant");
+  assert.equal(p.roshanKills[0].time, 1320);
+  assert.equal(p.totalKills, 58);
+  assert.equal(p.radiantName, "Team Spirit");
+  assert.equal(parsePostMatch({ duration: 10 }), null);
+});
+
+const pm = parsePostMatch(match)!;
+const pre = { killsLine: 55.5, secondsSinceClose: 600, giveUpSec: 10800 };
+
+t("first blood by team, not side", () => {
+  // team A plays Dire in this game, Dire drew first blood -> YES
+  assert.equal((decidePre({ ...pre, kind: "fb", sideA: "dire", post: pm }) as any).side, "yes");
+  assert.equal((decidePre({ ...pre, kind: "fb", sideA: "radiant", post: pm }) as any).side, "no");
+  assert.equal(decidePre({ ...pre, kind: "fb", sideA: null, post: pm }).kind, "wait");
+});
+
+t("first tower: team A destroys it", () => {
+  // Radiant lost the first tower -> Dire destroyed it
+  assert.equal((decidePre({ ...pre, kind: "tower1", sideA: "dire", post: pm }) as any).side, "yes");
+  assert.equal((decidePre({ ...pre, kind: "tower1", sideA: "radiant", post: pm }) as any).side, "no");
+});
+
+t("roshan before 20:00 and kills line", () => {
+  assert.equal((decidePre({ ...pre, kind: "rosh20", sideA: null, post: pm }) as any).side, "no"); // 22:00
+  assert.equal((decidePre({ ...pre, kind: "kills", sideA: null, post: pm }) as any).side, "yes"); // 58 > 55.5
+  const noRosh = parsePostMatch({ ...match, duration: 1150, objectives: match.objectives.slice(0, 3) })!;
+  assert.equal((decidePre({ ...pre, kind: "rosh20", sideA: null, post: noRosh }) as any).side, "no");
+});
+
+t("unparsed replay waits, then manual", () => {
+  const raw = parsePostMatch({ ...match, objectives: [] })!;
+  assert.equal(decidePre({ ...pre, kind: "fb", sideA: "dire", post: raw }).kind, "wait");
+  assert.equal(decidePre({ ...pre, kind: "fb", sideA: "dire", post: raw, secondsSinceClose: 20000 }).kind, "manual");
+  assert.equal((decidePre({ ...pre, kind: "kills", sideA: null, post: raw }) as any).side, "yes"); // kills don't need parse
+});
+
+t("schedule titles and team matching", () => {
+  const ev = parseEvents([
+    { id: 1, title: "Dota 2: Team Spirit vs Tundra Esports (BO3) - DreamLeague", startTime: "2026-12-03T14:00:00Z" },
+    { id: 2, title: "Will BTC hit 200k?", startTime: "2026-12-03T14:00:00Z" },
+  ]);
+  assert.equal(ev.length, 1);
+  assert.deepEqual([ev[0].teamA, ev[0].teamB, ev[0].bestOf], ["Team Spirit", "Tundra Esports", 3]);
+  assert.ok(sameTeam("Team Spirit", "Spirit"));
+  assert.ok(sameTeam("Tundra Esports", "Tundra"));
+  assert.ok(!sameTeam("Team Liquid", "Team Spirit"));
+  const l = linkGame("Team Spirit", "Tundra Esports", [{ matchId: "9", radiantName: "Tundra", direName: "Spirit", gameTimeSec: -30 }], sameTeam);
+  assert.deepEqual(l, { matchId: "9", sideA: "dire", gameTimeSec: -30 });
+});
+
+t("pre-match names fit 64 bytes", () => {
+  for (const k of ["fb", "rosh20", "kills", "tower1"] as const) {
+    const nm = preName(k, "Extremely Long Tier Two Team Name Gaming", "Another Ridiculously Long Squad", 50.5);
+    assert.ok(Buffer.byteLength(nm) <= 64, nm);
+  }
+  assert.equal(preName("fb", "Spirit", "Tundra", 50.5), "M1 Spirit v Tundra: First blood Spirit?");
+});
+
+console.log(`\n${n} tests passed`);

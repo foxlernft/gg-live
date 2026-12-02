@@ -1,0 +1,28 @@
+{
+  "name": "gg-live-markets",
+  "version": "0.2.0",
+  "private": true,
+  "description": "GG Terminal live esports markets on Solana (pm-AMM) with a game-data resolver",
+  "type": "commonjs",
+  "scripts": {
+    "wallet": "tsx scripts/wallet.ts",
+    "faucet": "tsx scripts/faucet.ts",
+    "smoke": "tsx scripts/smoke.ts",
+    "bot": "tsx src/bot.ts",
+    "api": "tsx src/api.ts",
+    "test": "tsx scripts/test-logic.ts",
+    "diag": "tsx scripts/diag.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "^1.0.0",
+    "@pm-amm/sdk": "0.2.0",
+    "@solana/spl-token": "^0.4.9",
+    "@solana/web3.js": "^1.98.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
