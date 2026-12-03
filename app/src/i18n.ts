@@ -1,5 +1,7 @@
-// Tiny RU/EN dictionary. Language: Telegram user language, else browser.
+// Tiny RU/EN dictionary. Default English; RU via the header switch (saved in localStorage).
 const RU: Record<string, string> = {
+  "In play — awaiting result": "Идёт — ждём итог",
+  "started": "начался",
   "Cancelled": "Отменено",
   "Price moved, try again": "Цена сдвинулась, попробуй ещё раз",
   "Not enough USDC": "Не хватает USDC",
@@ -83,7 +85,20 @@ const RU: Record<string, string> = {
   "Coming next": "Скоро",
 };
 
+// English by default (judges, global users). Russian only when the user switches in the header.
 function detect(): "ru" | "en" {
+  try {
+    const saved = localStorage.getItem("gg-lang");
+    if (saved === "ru" || saved === "en") return saved;
+  } catch { /* storage blocked */ }
+  return "en";
+}
+export function setLang(l: "ru" | "en") {
+  try { localStorage.setItem("gg-lang", l); } catch { /* ignore */ }
+  location.reload();
+}
+// kept for reference: Telegram language detection
+export function tgLangHint(): "ru" | "en" {
   const tg = (window as any).Telegram?.WebApp?.initDataUnsafe?.user?.language_code as string | undefined;
   const l = (tg || navigator.language || "en").toLowerCase();
   return l.startsWith("ru") || l.startsWith("uk") || l.startsWith("be") ? "ru" : "en";

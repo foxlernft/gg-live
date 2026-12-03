@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFD27A"/><stop offset="1" stop-color="#E09A1F"/>
+    </linearGradient>
+    <radialGradient id="bg" cx="50%" cy="38%" r="70%">
+      <stop offset="0" stop-color="#16202D"/><stop offset="1" stop-color="#080B10"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- cut-corner badge -->
+  <path d="M136 76H436V376L376 436H76V136Z" fill="url(#g)"/>
+  <path d="M136 76H436V376L376 436H76V136Z" fill="none" stroke="#FFE6B0" stroke-opacity=".35" stroke-width="4"/>
+  <!-- angular GG monogram -->
+  <g fill="#0B0F15">
+    <path d="M132 160H248V196H168V316H212V272H190V240H248V352H132Z"/>
+    <path d="M264 160H380V196H300V316H344V272H322V240H380V352H264Z"/>
+  </g>
+  <!-- live pulse -->
+  <circle cx="408" cy="104" r="34" fill="#080B10"/>
+  <circle cx="408" cy="104" r="20" fill="#3FE0C5"/>
+  <circle cx="408" cy="104" r="28" fill="none" stroke="#3FE0C5" stroke-opacity=".45" stroke-width="4"/>
+  <!-- price tick under the letters -->
+  <path d="M132 398L200 380L244 392L364 362" fill="none" stroke="#0B0F15" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M344 350L382 358L360 390Z" fill="#0B0F15"/>
+</svg>

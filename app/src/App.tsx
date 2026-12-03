@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { clock, faucet, fetchHistory, fetchLive, fetchMarkets, solscanAcc, solscanTx, txBuy, txClaim, txSell, yesPrice, type Kind, type LiveGame, type Market } from "./api";
 import { useGG, type GG } from "./wallet";
-import { t } from "./i18n";
+import { lang, setLang, t } from "./i18n";
 
 // ---------------- data ----------------
 
@@ -105,10 +105,13 @@ function Header() {
   return (
     <header className="top">
       <a href="#/" className="logo">
-        <div className="cut-s logo-mark">GG</div>
+        <img src="/favicon.svg" alt="" width={30} height={30} style={{ display: "block" }} />
         <span className="logo-name">GG LIVE</span>
       </a>
-      <span className="cut-s pill"><span className="dot-live" style={{ background: "#3FE0C5", boxShadow: "0 0 8px #3FE0C5" }} />Devnet</span>
+      <div style={{ display: "flex", gap: 6 }}>
+        <button className="cut-s pill" aria-label="Language" onClick={() => setLang(lang === "ru" ? "en" : "ru")}>{lang === "ru" ? "RU" : "EN"}</button>
+        <span className="cut-s pill"><span className="dot-live" style={{ background: "#3FE0C5", boxShadow: "0 0 8px #3FE0C5" }} />Devnet</span>
+      </div>
     </header>
   );
 }
@@ -202,6 +205,20 @@ function PropCard({ m, now, onTrade }: { m: Market; now: number; onTrade: (m: Ma
     : <button className="cut prop" onClick={() => onTrade(m, "yes")}>{inner}</button>;
 }
 
+function EventRow({ ms, waiting }: { ms: Market[]; waiting: boolean }) {
+  const m0 = ms[0];
+  return (
+    <a href={`#/e/${eventKey(m0)}`} className="cut-s row" style={{ background: "#0E131A", opacity: waiting ? 0.75 : 1 }}>
+      <div style={{ width: 54, display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+        <span className="num" style={{ fontSize: 15, fontWeight: 800 }}>{m0.scheduled_start ? new Date(m0.scheduled_start * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}</span>
+        <span style={{ fontSize: 9, color: waiting ? "#F2B544" : "#7C8A9A" }}>{waiting ? t("started") : t("starts")}</span>
+      </div>
+      <div className="row-main"><span style={{ fontSize: 13, fontWeight: 600 }}>{m0.team_a} <span style={{ color: "#5E6B7B" }}>vs</span> {m0.team_b}</span></div>
+      <div style={{ display: "flex", gap: 4 }}>{ms.slice(0, 4).map((m) => <Hex key={m.key} kind={m.kind} size={26} />)}</div>
+    </a>
+  );
+}
+
 function Home({ markets, live, now, onTrade }: { markets: Market[]; live: LiveGame[]; now: number; onTrade: (m: Market, s: "yes" | "no") => void }) {
   const liveMk = new Map(markets.filter((m) => m.kind === "nw20" && m.match_id).map((m) => [m.match_id!, m]));
   // only league games (OpenDota /live also lists ~100 anonymous high-MMR pubs)
@@ -214,6 +231,9 @@ function Home({ markets, live, now, onTrade }: { markets: Market[]; live: LiveGa
   for (const m of pre) events.set(eventKey(m), [...(events.get(eventKey(m)) ?? []), m]);
   const evs = [...events.values()].sort((a, b) => (a[0].scheduled_start ?? 0) - (b[0].scheduled_start ?? 0));
   const settled = markets.filter((m) => m.status === "resolved").slice(0, 6);
+  const tradable = (ms: Market[]) => ms.some((m) => m.status === "open" && m.trading_closes_at > now);
+  const upcoming = evs.filter(tradable);
+  const waiting = evs.filter((ms) => !tradable(ms)).reverse();
 
   return (
     <>
@@ -224,21 +244,11 @@ function Home({ markets, live, now, onTrade }: { markets: Market[]; live: LiveGa
         <div className="list">{rest.map((g) => <LiveRow key={g.matchId} g={g} m={liveMk.get(g.matchId)} />)}</div></>}
 
       <Sec title={t("Upcoming — markets open")} />
-      {evs.length ? (
-        <div className="list">{evs.map((ms) => {
-          const m0 = ms[0];
-          return (
-            <a key={eventKey(m0)} href={`#/e/${eventKey(m0)}`} className="cut-s row" style={{ background: "#0E131A" }}>
-              <div style={{ width: 54, display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
-                <span className="num" style={{ fontSize: 15, fontWeight: 800 }}>{m0.scheduled_start ? new Date(m0.scheduled_start * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}</span>
-                <span style={{ fontSize: 9, color: "#7C8A9A" }}>{t("starts")}</span>
-              </div>
-              <div className="row-main"><span style={{ fontSize: 13, fontWeight: 600 }}>{m0.team_a} <span style={{ color: "#5E6B7B" }}>vs</span> {m0.team_b}</span></div>
-              <div style={{ display: "flex", gap: 4 }}>{ms.slice(0, 3).map((m) => <Hex key={m.key} kind={m.kind} size={26} />)}</div>
-            </a>
-          );
-        })}</div>
-      ) : <div className="empty">{t("No upcoming markets yet — the bot opens them up to 6 h before a series.")}</div>}
+      {upcoming.length ? <div className="list">{upcoming.map((ms) => <EventRow key={eventKey(ms[0])} ms={ms} waiting={false} />)}</div>
+        : <div className="empty">{t("No upcoming markets yet — the bot opens them up to 6 h before a series.")}</div>}
+
+      {waiting.length > 0 && <><Sec title={t("In play — awaiting result")} />
+        <div className="list">{waiting.map((ms) => <EventRow key={eventKey(ms[0])} ms={ms} waiting />)}</div></>}
 
       <Sec title={t("Settled")} />
       {settled.length ? <div className="grid2">{settled.map((m) => <PropCard key={m.key} m={m} now={now} onTrade={onTrade} />)}</div>
@@ -578,7 +588,7 @@ export default function App() {
 
   useEffect(() => {
     const tg = (window as any).Telegram?.WebApp;
-    try { tg?.ready(); tg?.expand(); tg?.setHeaderColor?.("#080B10"); tg?.setBackgroundColor?.("#080B10"); } catch { /* not in Telegram */ }
+    try { tg?.ready(); tg?.expand(); tg?.disableVerticalSwipes?.(); tg?.lockOrientation?.(); tg?.setHeaderColor?.("#080B10"); tg?.setBackgroundColor?.("#080B10"); } catch { /* not in Telegram */ }
   }, []);
 
   const onTrade = (m: Market, side: "yes" | "no") => setTrade({ m, side });

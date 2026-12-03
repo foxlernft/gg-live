@@ -1,0 +1,13 @@
+[Unit]
+Description=GG Live Telegram bot (@GGLiveSol_bot): /start + profile texts
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/gg-live/live-markets
+EnvironmentFile=/etc/gg-live/tg.env
+ExecStart=/usr/bin/npx tsx src/tg.ts
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

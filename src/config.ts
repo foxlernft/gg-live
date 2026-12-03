@@ -75,6 +75,10 @@ export const cfg = {
   resolveGiveUpSec: num("GG_RESOLVE_GIVE_UP_SEC", 3 * 3600),
   // Only open markets on leagues with at least this tier (OpenDota live "league_id" > 0 = pro/semipro).
   requireLeague: process.env.GG_REQUIRE_LEAGUE !== "no",
+  // Only these tournaments: OpenDota league ids for live games, name pattern for the Polymarket schedule.
+  // Default: DreamLeague Season 30 (OpenDota league 20635). Set GG_LEAGUES=all to watch every league.
+  leagueIds: (process.env.GG_LEAGUES || "20635").split(",").map((x) => x.trim()).filter(Boolean),
+  leagueNameRe: new RegExp(process.env.GG_LEAGUE_NAMES || "dreamleague", "i"),
 };
 
 export function loadKeypair(p = cfg.keypairPath): Keypair {

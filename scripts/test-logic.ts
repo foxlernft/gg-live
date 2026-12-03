@@ -2,7 +2,7 @@
 import assert from "assert";
 import { decide, decidePre, linkFinished, linkGame, marketName, planOpen, preName, seedPriceBps, type Snapshot } from "../src/logic";
 import { parseLive, parsePostMatch, parseProMatches, type PostMatch } from "../src/feed/opendota";
-import { parseEvents, sameTeam } from "../src/feed/schedule";
+import { onlyLeagues, parseEvents, sameTeam } from "../src/feed/schedule";
 
 const O = { checkpointSec: 1200, openFromSec: 180, openUntilSec: 720, closeBufferSec: 60, minDurationSec: 300, requireLeague: true };
 let n = 0;
@@ -169,6 +169,17 @@ t("link pre-match market to first finished map", () => {
   assert.equal(pm.length, 4);
   assert.deepEqual(linkFinished("Team Spirit", "Tundra Esports", 10_000, pm, sameTeam), { matchId: "2", sideA: "radiant", startTime: 10_600 });
   assert.equal(linkFinished("Team Spirit", "OG", 10_000, pm, sameTeam), null);
+});
+
+
+t("league filter keeps only DreamLeague", () => {
+  const rows = parseEvents([
+    { id: 1, title: "Dota 2: Team Spirit vs Tundra (BO3) - DreamLeague Season 30 Group Stage", startTime: "2026-12-04T12:00:00Z" },
+    { id: 2, title: "Dota 2: A vs B (BO3) - BetBoom Streamers Battle Group A", startTime: "2026-12-04T12:00:00Z", eventMetadata: { league: "BetBoom Streamers Battle" } },
+    { id: 3, title: "Dota 2: C vs D (BO3)", startTime: "2026-12-04T12:00:00Z", eventMetadata: { league: "DreamLeague" } },
+  ]);
+  const kept = onlyLeagues(rows, /dreamleague/i).map((r) => r.key);
+  if (kept.join(",") !== "pm1,pm3") throw new Error(`got ${kept}`);
 });
 
 console.log(`\n${n} tests passed`);

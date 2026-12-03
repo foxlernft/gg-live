@@ -1,3 +1,5 @@
+import path from "path";
+import fs from "fs";
 /**
  * GG Live Markets bot.
  *  LIVE      "Radiant leads in net worth at 20:00?" — opened early in a live game, closes before 20:00
@@ -97,9 +99,9 @@ async function openLive(state: State, games: LiveGame[]) {
 async function refreshSchedule() {
   if (!cfg.preEnabled || now() - scheduleAt < cfg.schedulePollSec) return;
   try {
-    schedule = await fetchUpcoming();
+    schedule = await fetchUpcoming(cfg.leagueNameRe);
     scheduleAt = now();
-    log(`schedule: ${schedule.length} upcoming Dota series`);
+    log(`schedule: ${schedule.length} upcoming series (${cfg.leagueNameRe.source})`);
   } catch (e) {
     log(`schedule error: ${errMsg(e)}`);
     scheduleAt = now() - cfg.schedulePollSec + 120; // retry in 2 min
@@ -307,13 +309,38 @@ async function recoverSeed(m: MarketRec) {
 
 // ---------------- loop ----------------
 
+// OpenDota's free tier is ~2,000 calls/day. Poll /live every pollSec only while a pro series is
+// scheduled or a live market is open; otherwise every 5 min. The API reads our snapshot file
+// instead of calling OpenDota itself, so the app costs zero extra calls.
+const liveFile = path.join(cfg.dataDir, `${cfg.cluster}-live.json`);
+let liveAt = 0;
+let backoffUntil = 0; // after HTTP 429 every extra call is wasted (and may still count against the quota)
+let lastGames: LiveGame[] = [];
+function hotWindow(state: State): boolean {
+  const t = now();
+  if (schedule.some((s) => t > s.startTs - 900 && t < s.startTs + 5 * 3600)) return true;
+  if (Object.values(state.markets).some((m) => m.kind !== "nw20" && m.status === "closed" && !m.matchId)) return true;
+  return Object.values(state.markets).some((m) => m.kind === "nw20" && m.status === "open") || lastGames.some((g) => g.leagueId > 0);
+}
+
 async function cycle() {
   const state = load();
-  let games: LiveGame[] = [];
-  try {
-    games = await fetchLiveGames();
-  } catch (e) {
-    log(`live feed error: ${errMsg(e)}`);
+  let games: LiveGame[] = lastGames;
+  const every = hotWindow(state) ? cfg.pollSec : 300;
+  if (now() >= backoffUntil && now() - liveAt >= every - 2) {
+    try {
+      const all = await fetchLiveGames();
+      games = lastGames = cfg.leagueIds.includes("all") ? all.filter((g) => g.leagueId > 0) : all.filter((g) => cfg.leagueIds.includes(String(g.leagueId)));
+      liveAt = now();
+      fs.writeFileSync(liveFile + ".tmp", JSON.stringify({ at: liveAt, games }));
+      fs.renameSync(liveFile + ".tmp", liveFile);
+    } catch (e) {
+      const msg = errMsg(e);
+      if (/\b429\b/.test(msg)) {
+        backoffUntil = now() + 900;
+        log(`live feed: OpenDota rate limit (429), pausing live polling 15 min`);
+      } else log(`live feed error: ${msg}`);
+    }
   }
   await refreshSchedule();
   track(state, games);

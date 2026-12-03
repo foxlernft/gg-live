@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <defs><radialGradient id="bg" cx="30%" cy="40%" r="90%"><stop offset="0" stop-color="#16202D"/><stop offset="1" stop-color="#080B10"/></radialGradient>
+  <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#1D2633" stroke-width="1"/></pattern></defs>
+  <rect width="640" height="360" fill="url(#bg)"/><rect width="640" height="360" fill="url(#grid)" opacity=".5"/>
+  <svg x="40" y="100" width="160" height="160" viewBox="76 76 360 360">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD27A"/><stop offset="1" stop-color="#E09A1F"/></linearGradient></defs>
+    <path d="M136 76H436V376L376 436H76V136Z" fill="url(#g)"/><g fill="#0B0F15"><path d="M132 160H248V196H168V316H212V272H190V240H248V352H132Z"/><path d="M264 160H380V196H300V316H344V272H322V240H380V352H264Z"/></g>
+    <path d="M132 398L200 380L244 392L364 362" fill="none" stroke="#0B0F15" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/><path d="M344 350L382 358L360 390Z" fill="#0B0F15"/>
+  </svg>
+  <text x="232" y="168" font-family="DejaVu Sans" font-weight="bold" font-size="54" fill="#E9EEF3" letter-spacing="2">GG LIVE</text>
+  <text x="234" y="206" font-family="DejaVu Sans" font-size="19" fill="#9FB0C0">In-game Dota 2 markets on Solana</text>
+  <g font-family="DejaVu Sans Mono" font-size="14" font-weight="bold">
+    <rect x="234" y="232" width="118" height="30" fill="#0F1F1C" stroke="#3FE0C5"/><text x="293" y="252" text-anchor="middle" fill="#3FE0C5">ROSHAN 20'</text>
+    <rect x="362" y="232" width="118" height="30" fill="#1A1412" stroke="#FF8A5C"/><text x="421" y="252" text-anchor="middle" fill="#FF8A5C">FIRST BLOOD</text>
+    <rect x="490" y="232" width="110" height="30" fill="#1C170D" stroke="#F2B544"/><text x="545" y="252" text-anchor="middle" fill="#F2B544">NW @20:00</text>
+  </g>
+  <text x="234" y="300" font-family="DejaVu Sans" font-size="14" fill="#7C8A9A">No SOL needed · auto-settled · on-chain receipt</text>
+</svg>

@@ -14,7 +14,8 @@
     "diag": "tsx scripts/diag.ts",
     "typecheck": "tsc --noEmit",
     "sponsor": "tsx scripts/sponsor.ts",
-    "tx-e2e": "tsx scripts/tx-e2e.ts"
+    "tx-e2e": "tsx scripts/tx-e2e.ts",
+    "tg": "tsx src/tg.ts"
   },
   "dependencies": {
     "@anchor-lang/core": "^1.0.0",

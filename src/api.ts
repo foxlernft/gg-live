@@ -42,9 +42,18 @@ async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Prom
 // ---- net-worth lead history per live match (polled in the background, kept in memory) ----
 const history = new Map<string, { at: number; pts: { gt: number; lead: number }[] }>();
 let liveCache: Awaited<ReturnType<typeof fetchLiveGames>> = [];
+const liveFile = path.join(cfg.dataDir, `${cfg.cluster}-live.json`);
+/** Prefer the bot's snapshot (no extra OpenDota calls); fall back to OpenDota only if it is stale. */
+async function readLive() {
+  try {
+    const j = JSON.parse(fs.readFileSync(liveFile, "utf8"));
+    if (Date.now() / 1000 - j.at < 360) return j.games as typeof liveCache;
+  } catch { /* no snapshot yet */ }
+  return fetchLiveGames();
+}
 async function pollLive() {
   try {
-    liveCache = await fetchLiveGames();
+    liveCache = await readLive();
     const now = Date.now();
     for (const g of liveCache) {
       const h = history.get(g.matchId) ?? { at: now, pts: [] };

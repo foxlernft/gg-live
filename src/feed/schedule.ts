@@ -13,6 +13,7 @@ export interface Scheduled {
   bestOf: number;
   startTs: number; // unix sec
   title: string;
+  league: string; // eventMetadata.league, else the title suffix after " - "
 }
 
 const GAMMA = "https://gamma-api.polymarket.com";
@@ -35,16 +36,23 @@ export function parseEvents(rows: any[]): Scheduled[] {
       bestOf: Number(m[3]),
       startTs: Math.floor(start / 1000),
       title,
+      league: String(e?.eventMetadata?.league || title.split(" - ").slice(1).join(" - ") || ""),
     });
   }
   return out;
 }
 
-export async function fetchUpcoming(): Promise<Scheduled[]> {
+/** Keep only series of the tournaments we cover (matched on league name and title). */
+export function onlyLeagues(rows: Scheduled[], re: RegExp): Scheduled[] {
+  return rows.filter((s) => re.test(s.league) || re.test(s.title));
+}
+
+export async function fetchUpcoming(re?: RegExp): Promise<Scheduled[]> {
   const url = `${GAMMA}/events?tag_slug=dota-2&closed=false&limit=100`;
   const res = await fetch(url, { headers: { accept: "application/json" } });
   if (!res.ok) throw new Error(`gamma ${res.status}`);
-  return parseEvents(await res.json());
+  const all = parseEvents(await res.json());
+  return re ? onlyLeagues(all, re) : all;
 }
 
 /** Loose team-name match between sources ("Team Spirit" ~ "Spirit", "Nigma Galaxy" ~ "nigma"). */
