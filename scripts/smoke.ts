@@ -1,5 +1,5 @@
 /**
- * Devnet smoke test of the full market lifecycle (takes ~6 minutes):
+ * Devnet smoke test of the full market lifecycle (takes ~7 minutes):
  *   create 5-min market (+seed) -> buy YES for 10 mUSDC -> wait for expiry -> resolve YES -> claim
  */
 import { PublicKey } from "@solana/web3.js";

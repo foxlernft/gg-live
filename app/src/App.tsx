@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { clock, fetchHistory, fetchLive, fetchMarkets, solscanAcc, solscanTx, yesPrice, type Kind, type LiveGame, type Market } from "./api";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { clock, faucet, fetchHistory, fetchLive, fetchMarkets, solscanAcc, solscanTx, txBuy, txClaim, txSell, yesPrice, type Kind, type LiveGame, type Market } from "./api";
+import { useGG, type GG } from "./wallet";
 import { t } from "./i18n";
 
 // ---------------- data ----------------
@@ -203,7 +204,8 @@ function PropCard({ m, now, onTrade }: { m: Market; now: number; onTrade: (m: Ma
 
 function Home({ markets, live, now, onTrade }: { markets: Market[]; live: LiveGame[]; now: number; onTrade: (m: Market, s: "yes" | "no") => void }) {
   const liveMk = new Map(markets.filter((m) => m.kind === "nw20" && m.match_id).map((m) => [m.match_id!, m]));
-  const games = [...live].sort((a, b) => Number(liveMk.has(b.matchId)) - Number(liveMk.has(a.matchId)) || b.leagueId - a.leagueId);
+  // only league games (OpenDota /live also lists ~100 anonymous high-MMR pubs)
+  const games = live.filter((g) => g.leagueId > 0 || liveMk.has(g.matchId)).sort((a, b) => Number(liveMk.has(b.matchId)) - Number(liveMk.has(a.matchId)) || b.leagueId - a.leagueId);
   const feat = games[0];
   const rest = games.slice(1, 9);
 
@@ -383,12 +385,52 @@ function SettledScreen({ pda, markets }: { pda: string; markets: Market[] }) {
   );
 }
 
-function TradeSheet({ m, side, onClose }: { m: Market; side: "yes" | "no"; onClose: () => void }) {
+type Busy = null | "build" | "sign" | "faucet";
+function errText(e: unknown) {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/reject|denied|cancel/i.test(m)) return t("Cancelled");
+  if (/0x1771|slippage|SlippageExceeded/i.test(m)) return t("Price moved, try again");
+  if (/insufficient/i.test(m)) return t("Not enough USDC");
+  return m.slice(0, 140);
+}
+
+function TradeSheet({ m, side, gg, onClose }: { m: Market; side: "yes" | "no"; gg: GG; onClose: () => void }) {
   const [s, setS] = useState(side);
   const [amt, setAmt] = useState("10");
+  const [busy, setBusy] = useState<Busy>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const p = s === "yes" ? yesPrice(m) : 1 - yesPrice(m);
   const a = Math.max(0, Number(amt) || 0);
   const tokens = (a * 0.98) / Math.max(p, 0.01);
+  const usdc = gg.pf?.usdc ?? 0;
+  const closed = m.status !== "open" || m.trading_closes_at * 1000 < Date.now();
+
+  async function buy() {
+    if (!gg.address) return;
+    setErr(null); setDone(null);
+    try {
+      setBusy("build");
+      const { tx } = await txBuy(gg.address, m.market, s, a);
+      setBusy("sign");
+      setDone(await gg.signAndSend(tx));
+    } catch (e) { setErr(errText(e)); } finally { setBusy(null); }
+  }
+  async function getUsdc() {
+    if (!gg.address) return;
+    setErr(null); setBusy("faucet");
+    try { await faucet(gg.address); setTimeout(gg.refresh, 3000); } catch (e) { setErr(errText(e)); } finally { setBusy(null); }
+  }
+
+  let cta: ReactNode;
+  if (closed) cta = <button className="cut cta" disabled>{t("trading closed")}</button>;
+  else if (!gg.ready) cta = <button className="cut cta" disabled>{t("Loading…")}</button>;
+  else if (!gg.authenticated) cta = <button className="cut cta" onClick={() => gg.login()}>{t("Sign in with Telegram")}</button>;
+  else if (!gg.address) cta = <button className="cut cta" disabled>{t("Creating your wallet…")}</button>;
+  else if (gg.pf && usdc < a) cta = <button className="cut cta" disabled={busy !== null} onClick={getUsdc}>{busy === "faucet" ? t("Sending…") : t("Get 1000 test USDC")}</button>;
+  else cta = <button className="cut cta" disabled={busy !== null || a < 0.5} onClick={buy}>
+    {busy === "build" ? t("Preparing…") : busy === "sign" ? t("Signing…") : `${t("Buy")} ${s === "yes" ? t("YES") : t("NO")} · $${a}`}</button>;
+
   return (
     <div className="sheet-bg" onClick={onClose}>
       <section className="sheet" onClick={(e) => e.stopPropagation()}>
@@ -406,7 +448,10 @@ function TradeSheet({ m, side, onClose }: { m: Market; side: "yes" | "no"; onClo
           <button className="cut-s no" style={s === "no" ? {} : { background: "#1A1412", color: "#FFB59A" }} onClick={() => setS("no")}><span className="lbl">{t("NO")}</span><span className="px">{cents(1 - yesPrice(m))}</span></button>
         </div>
         <div>
-          <label htmlFor="amt" style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".16em", color: "#7C8A9A" }}>{t("Stake").toUpperCase()}</label>
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <label htmlFor="amt" style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".16em", color: "#7C8A9A" }}>{t("Stake").toUpperCase()}</label>
+            {gg.pf && <span className="num" style={{ fontSize: 11, color: "#7C8A9A" }}>{t("Balance")}: ${usdc.toFixed(2)}</span>}
+          </div>
           <div className="cut amt" style={{ marginTop: 8 }}><span className="num" style={{ fontSize: 22, color: "#7C8A9A" }}>$</span>
             <input id="amt" inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value.replace(/[^0-9.]/g, ""))} /><span style={{ fontSize: 11, color: "#7C8A9A" }}>USDC</span></div>
           <div className="chips4" style={{ marginTop: 8 }}>{["5", "10", "25", "50"].map((v) => <button key={v} className={`cut-s ${amt === v ? "on" : ""}`} onClick={() => setAmt(v)}>{v}</button>)}</div>
@@ -426,10 +471,99 @@ function TradeSheet({ m, side, onClose }: { m: Market; side: "yes" | "no"; onClo
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#C9D3DD" }}>
           <span>⚡ {t("Gas paid by us")}</span><span>🛡 {t("Your wallet, your funds")}</span>
         </div>
-        <button className="cut cta" disabled>{t("Sign in to trade")} · {t("Coming next")}</button>
-        <span className="note">{t("Trading in the app opens next update — markets are live on devnet already.")}</span>
+        {cta}
+        {done && <a className="note" style={{ color: "#3FE0C5" }} href={solscanTx(done)} target="_blank" rel="noreferrer">✓ {t("Done — view on Solscan")} ↗</a>}
+        {err && <span className="note" style={{ color: "#FF8A5C" }}>{err}</span>}
+        {!done && !err && <span className="note">{t("Devnet · test USDC, no real money")}</span>}
       </section>
     </div>
+  );
+}
+
+function PositionsScreen({ gg, markets }: { gg: GG; markets: Market[] }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; sig?: string } | null>(null);
+  if (!gg.authenticated) return <SignInCard gg={gg} />;
+  if (!gg.pf) return <div className="empty" style={{ marginTop: 20 }}>{t("Loading…")}</div>;
+  const byPda = new Map(markets.map((m) => [m.market, m]));
+  async function act(key: string, build: () => Promise<{ tx: string }>) {
+    setBusy(key); setMsg(null);
+    try { const { tx } = await build(); const sig = await gg.signAndSend(tx); setMsg({ ok: true, text: t("Done — view on Solscan"), sig }); }
+    catch (e) { setMsg({ ok: false, text: errText(e) }); } finally { setBusy(null); }
+  }
+  const ps = gg.pf.positions;
+  return (
+    <>
+      <Sec title={t("Positions")} note={`$${gg.pf.usdc.toFixed(2)} USDC`} />
+      {ps.length === 0 && <div className="empty">{t("No positions yet — pick a market on the Matches tab.")}</div>}
+      <div style={{ display: "grid", gap: 10, padding: "0 12px" }}>
+        {ps.map((p) => {
+          const m = byPda.get(p.market);
+          const side: "yes" | "no" = p.yes >= p.no ? "yes" : "no";
+          const qty = side === "yes" ? p.yes : p.no;
+          const px = m ? (side === "yes" ? yesPrice(m) : 1 - yesPrice(m)) : 0;
+          const won = p.resolution && p.resolution === side;
+          const open = m?.status === "open" && m.trading_closes_at * 1000 > Date.now();
+          return (
+            <div key={p.market} className="cut card">
+              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                {m && <Hex kind={m.kind} size={40} />}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="disp" style={{ fontSize: 14, fontWeight: 700 }}>{m ? question(m) : p.name}</div>
+                  <div className="num" style={{ fontSize: 12, color: side === "yes" ? "#3FE0C5" : "#FF8A5C", marginTop: 3 }}>
+                    {qty.toFixed(2)} × {side === "yes" ? t("YES") : t("NO")}{open && ` · ${t("now")} ${cents(px)} ≈ $${(qty * px).toFixed(2)}`}</div>
+                </div>
+              </div>
+              <div style={{ marginTop: 10 }}>
+                {open && <button className="cut-s on" style={{ width: "100%", minHeight: 40 }} disabled={busy !== null}
+                  onClick={() => act(p.market, () => txSell(gg.address!, p.market, side, Math.floor(qty * 1e4) / 1e4))}>{busy === p.market ? t("Signing…") : t("Sell all")}</button>}
+                {p.status === "resolved" && won && <button className="cut-s on" style={{ width: "100%", minHeight: 40 }} disabled={busy !== null}
+                  onClick={() => act(p.market, () => txClaim(gg.address!, p.market))}>{busy === p.market ? t("Signing…") : `${t("Claim")} $${qty.toFixed(2)}`}</button>}
+                {p.status === "resolved" && !won && <span className="note">{t("Settled")}: {p.resolution === "yes" ? t("YES") : t("NO")}</span>}
+                {!open && p.status !== "resolved" && <span className="note">{t("Waiting for settlement")}</span>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {msg && (msg.sig ? <a className="note" style={{ color: "#3FE0C5", display: "block", padding: 12 }} href={solscanTx(msg.sig)} target="_blank" rel="noreferrer">✓ {msg.text} ↗</a>
+        : <span className="note" style={{ color: "#FF8A5C", display: "block", padding: 12 }}>{msg.text}</span>)}
+    </>
+  );
+}
+
+function SignInCard({ gg }: { gg: GG }) {
+  return (
+    <div className="cut card" style={{ margin: "16px 12px", textAlign: "center" }}>
+      <div className="disp" style={{ fontSize: 18, fontWeight: 700 }}>{t("Sign in with Telegram")}</div>
+      <p style={{ fontSize: 12, color: "#7C8A9A", margin: "8px 0 14px" }}>{t("We create a Solana wallet for you. No seed phrase, no SOL needed — gas is on us.")}</p>
+      <button className="cut cta" disabled={!gg.ready} onClick={() => gg.login()}>{t("Sign in")}</button>
+    </div>
+  );
+}
+
+function WalletScreen({ gg }: { gg: GG }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  if (!gg.authenticated) return <SignInCard gg={gg} />;
+  return (
+    <>
+      <Sec title={t("Wallet")} note={gg.tgName ?? undefined} />
+      <div className="cut card" style={{ margin: "0 12px" }}>
+        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".16em", color: "#7C8A9A" }}>USDC (DEVNET)</div>
+        <div className="num" style={{ fontSize: 34, fontWeight: 800 }}>${(gg.pf?.usdc ?? 0).toFixed(2)}</div>
+        {gg.address && <a className="num" style={{ fontSize: 11, color: "#7C8A9A", wordBreak: "break-all" }} href={solscanAcc(gg.address)} target="_blank" rel="noreferrer">{gg.address} ↗</a>}
+        <div style={{ display: "grid", gap: 8, marginTop: 14 }}>
+          <button className="cut cta" disabled={busy || !gg.address} onClick={async () => {
+            setBusy(true); setMsg(null);
+            try { await faucet(gg.address!); setMsg(t("1000 test USDC on the way")); setTimeout(gg.refresh, 3000); } catch (e) { setMsg(errText(e)); } finally { setBusy(false); }
+          }}>{busy ? t("Sending…") : t("Get 1000 test USDC")}</button>
+          <button className="cut-s" style={{ minHeight: 40 }} onClick={() => gg.exportWallet()}>{t("Export key to Phantom")}</button>
+          <button className="cut-s" style={{ minHeight: 40 }} onClick={() => gg.logout()}>{t("Sign out")}</button>
+        </div>
+        {msg && <div className="note" style={{ marginTop: 8 }}>{msg}</div>}
+      </div>
+    </>
   );
 }
 
@@ -439,6 +573,7 @@ export default function App() {
   const route = useRoute();
   const now = useNow();
   const { markets, live, err, hist } = useData();
+  const gg = useGG();
   const [trade, setTrade] = useState<{ m: Market; side: "yes" | "no" } | null>(null);
 
   useEffect(() => {
@@ -454,8 +589,10 @@ export default function App() {
     if (seg === "m" && arg) return <MatchScreen id={arg} live={live} markets={markets} hist={hist} now={now} onTrade={onTrade} />;
     if (seg === "e" && arg) return <EventScreen ek={arg} markets={markets} now={now} onTrade={onTrade} />;
     if (seg === "r" && arg) return <SettledScreen pda={arg} markets={markets} />;
+    if (seg === "p") return <PositionsScreen gg={gg} markets={markets} />;
+    if (seg === "w") return <WalletScreen gg={gg} />;
     return <Home markets={markets} live={live} now={now} onTrade={onTrade} />;
-  }, [markets, live, err, seg, arg, now, hist]);
+  }, [markets, live, err, seg, arg, now, hist, gg]);
 
   return (
     <div className="app">
@@ -463,12 +600,12 @@ export default function App() {
       {body}
       <div className="foot">{t("Devnet · test USDC")} · pm-AMM by PREDICT · github.com/foxlernft/gg-live</div>
       <nav className="nav">
-        <a href="#/" className={!seg ? "on" : ""}><Ic d="M4 7l4-3h8l4 3v10l-4 3H8l-4-3z" />{t("Matches")}</a>
-        <a href="#/" ><Ic d="M4 19V10M10 19V5M16 19v-6M2 19h20" />{t("Positions")}</a>
+        <a href="#/" className={!seg || "mer".includes(seg) ? "on" : ""}><Ic d="M4 7l4-3h8l4 3v10l-4 3H8l-4-3z" />{t("Matches")}</a>
+        <a href="#/p" className={seg === "p" ? "on" : ""}><Ic d="M4 19V10M10 19V5M16 19v-6M2 19h20" />{t("Positions")}</a>
         <a href="#/" ><Ic d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z" />{t("Leaderboard")}</a>
-        <a href="#/" ><Ic d="M3 7h18v12H3zM16 13h2" />{t("Wallet")}</a>
+        <a href="#/w" className={seg === "w" ? "on" : ""}><Ic d="M3 7h18v12H3zM16 13h2" />{t("Wallet")}</a>
       </nav>
-      {trade && <TradeSheet m={trade.m} side={trade.side} onClose={() => setTrade(null)} />}
+      {trade && <TradeSheet m={trade.m} side={trade.side} gg={gg} onClose={() => setTrade(null)} />}
     </div>
   );
 }

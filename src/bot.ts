@@ -14,9 +14,9 @@ import { BN } from "@anchor-lang/core";
 import { mapAnchorError } from "@pm-amm/sdk";
 import { cfg, loadKeypair } from "./config";
 import { makeClient, sendMemo, sha256Hex, txUrl, accountUrl, usdcBalance } from "./chain";
-import { fetchLiveGames, fetchPostMatch, type LiveGame, type PostMatch } from "./feed/opendota";
+import { fetchLiveGames, fetchPostMatch, fetchProMatches, type LiveGame, type PostMatch, type ProMatch } from "./feed/opendota";
 import { fetchUpcoming, sameTeam, type Scheduled } from "./feed/schedule";
-import { decide, decidePre, linkGame, marketName, planOpen, preName, seedPriceBps, PRE_KINDS, type Decision, type PreKind } from "./logic";
+import { decide, decidePre, linkFinished, linkGame, marketName, planOpen, preName, seedPriceBps, PRE_KINDS, type Decision, type PreKind } from "./logic";
 import { load, save, type MarketRec } from "./store";
 
 type State = ReturnType<typeof load>;
@@ -73,6 +73,7 @@ async function openLive(state: State, games: LiveGame[]) {
     if (state.markets[key]) continue;
     const plan = planOpen(g, cfg);
     if (!plan.ok || !plan.durationSecs) continue;
+    if (g.radiantLead === 0) continue; // OpenDota reports 0 until gold data arrives: wait for a real lead
     if (!(await canSeed(state))) return;
 
     const name = marketName(g.radiantName, g.direName, cfg.checkpointSec);
@@ -136,6 +137,39 @@ async function openPre(state: State) {
 
 // ---------------- track ----------------
 
+let pro: ProMatch[] = [];
+let proAt = 0;
+async function refreshPro(state: State) {
+  const waiting = Object.values(state.markets).some((m) => m.kind !== "nw20" && !m.matchId && (m.status === "closed" || m.status === "open"));
+  if (!waiting || now() - proAt < 300) return;
+  proAt = now();
+  try {
+    pro = await fetchProMatches();
+  } catch (e) {
+    log(`proMatches error: ${errMsg(e)}`);
+  }
+}
+
+/** Link pre-match markets to the first finished map of their series (robust: /live often has no team names). */
+function linkFromPro(state: State) {
+  let changed = false;
+  for (const m of Object.values(state.markets)) {
+    if (m.kind === "nw20" || m.matchId || !m.teamA || !m.teamB || !m.scheduledStart) continue;
+    if (m.status === "resolved" || m.status === "manual") continue;
+    const l = linkFinished(m.teamA, m.teamB, m.scheduledStart, pro, sameTeam);
+    if (!l) continue;
+    m.matchId = l.matchId;
+    m.sideA = l.sideA;
+    m.linkedAt = now();
+    m.linkedGameTimeSec = 0;
+    // the map started while trading was still open -> outcome may have leaked
+    if (l.startTime < m.endTs - 30) m.note = `map started at ${new Date(l.startTime * 1000).toISOString()} before trading closed — manual review`;
+    changed = true;
+    log(`LINKED (proMatches) ${m.name} -> match ${l.matchId}, ${m.teamA} = ${l.sideA}`);
+  }
+  if (changed) save(state);
+}
+
 function track(state: State, games: LiveGame[]) {
   const byId = new Map(games.map((g) => [g.matchId, g]));
   let changed = false;
@@ -192,7 +226,7 @@ async function decideFor(m: MarketRec): Promise<Decision> {
   }
   if (m.note) return { kind: "manual", reason: m.note };
   if (!m.matchId) {
-    return since > cfg.resolveGiveUpSec ? { kind: "manual", reason: "series never seen live" } : { kind: "wait", reason: "not linked yet" };
+    return since > 12 * 3600 ? { kind: "manual", reason: "series never found in pro matches" } : { kind: "wait", reason: "not linked yet" };
   }
   const post = await postFor(m);
   return decidePre({ kind: m.kind as PreKind, sideA: m.sideA ?? null, killsLine: m.killsLine ?? cfg.preKillsLine, post, secondsSinceClose: since, giveUpSec: cfg.resolveGiveUpSec });
@@ -283,12 +317,32 @@ async function cycle() {
   }
   await refreshSchedule();
   track(state, games);
+  await refreshPro(state);
+  linkFromPro(state);
   await resolveAll(state);
   await openLive(state, games);
   await openPre(state);
 }
 
+/** One-time: markets that gave up before proMatches linking existed get another chance. */
+function migrate() {
+  const state = load();
+  let n = 0;
+  for (const m of Object.values(state.markets)) {
+    if (m.status === "manual" && m.note === "series never seen live") {
+      m.status = "closed";
+      m.note = undefined;
+      n++;
+    }
+  }
+  if (n) {
+    save(state);
+    log(`migrate: ${n} pre-match markets back to 'closed' for proMatches linking`);
+  }
+}
+
 async function main() {
+  migrate();
   log(`GG live markets bot | cluster=${cfg.cluster} | authority=${kp.publicKey.toBase58()} | rpc=${cfg.rpc}`);
   log(`live: checkpoint=${cfg.checkpointSec}s window=${cfg.openFromSec}-${cfg.openUntilSec}s | pre: ${cfg.preEnabled ? `on, lead ${cfg.preOpenLeadSec}s` : "off"} | seed=${cfg.seedUsdc} USDC`);
   const once = process.argv.includes("--once");

@@ -75,3 +75,31 @@ export const clock = (sec: number) => {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
+
+// ---------------- trading (sponsored transactions; the user's wallet signs) ----------------
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(`${API}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j as T;
+}
+
+export interface Position { market: string; name: string; status: Market["status"]; resolution: "yes" | "no" | null; yes: number; no: number }
+export interface Portfolio { wallet: string; usdc: number; sol: number; positions: Position[] }
+
+export const fetchPortfolio = (w: string) => get<Portfolio>(`/portfolio/${w}`);
+export const txBuy = (wallet: string, market: string, side: "yes" | "no", usdc: number) =>
+  post<{ tx: string; quote: { expectedShares: number; priceAfter: number } }>("/tx/buy", { wallet, market, side, usdc });
+export const txSell = (wallet: string, market: string, side: "yes" | "no", shares: number) =>
+  post<{ tx: string; quote: { expectedUsdc: number } }>("/tx/sell", { wallet, market, side, shares });
+export const txClaim = (wallet: string, market: string) => post<{ tx: string }>("/tx/claim", { wallet, market });
+export const txSend = (tx: string) => post<{ signature: string }>("/tx/send", { tx });
+export const faucet = (wallet: string) => post<{ ok: boolean }>("/faucet", { wallet });
+
+export const b64ToBytes = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+export const bytesToB64 = (u: Uint8Array) => {
+  let s = "";
+  for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+  return btoa(s);
+};

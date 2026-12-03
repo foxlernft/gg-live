@@ -49,7 +49,7 @@ export const cfg = {
   // Game clock can only run late (pauses), never early, so closing early keeps the
   // outcome unknown while trading is open.
   closeBufferSec: num("GG_CLOSE_BUFFER_SEC", 60),
-  minDurationSec: 360, // program min 300 s on-chain + 60 s margin
+  minDurationSec: 360, // program minimum is 300 s measured on-chain; 60 s margin for clock drift and confirmation
 
   // Net-worth lead volatility for the opening price (gold per sqrt(second)); ~80 => ~2k gold per 10 min.
   sigmaGold: num("GG_SIGMA_GOLD", 80),

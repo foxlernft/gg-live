@@ -1,5 +1,12 @@
 /**
- * Read-only HTTP API for the GG Live app and the public stats page. No keys, no writes.
+ * HTTP API for the GG Live app and the public stats page.
+ * Read routes need no keys. Trading routes (POST /api/tx/*) only build sponsored transactions
+ * that the user's own wallet must sign; the server holds only the gas-sponsor key (src/tx.ts).
+ *   POST /api/tx/buy {wallet, market, side, usdc}   POST /api/tx/sell {wallet, market, side, shares}
+ *   POST /api/tx/claim {wallet, market}             POST /api/tx/send {tx}
+ *   POST /api/faucet {wallet}  (devnet)             GET /api/portfolio/:wallet   GET /api/sponsor
+ *
+ * Read-only routes: for the GG Live app and the public stats page. No keys, no writes.
  *   GET /api/health
  *   GET /api/markets          all markets from the journal + current on-chain YES price (cached 10 s)
  *   GET /api/markets/:pda     one market
@@ -16,6 +23,7 @@ import { i80f48ToNumber, priceFromReserves } from "@pm-amm/sdk/math";
 import { cfg } from "./config";
 import { makeReadOnlyClient } from "./chain";
 import { fetchLiveGames } from "./feed/opendota";
+import { TxError, buildBuy, buildSell, buildClaim, sendSigned, faucet, portfolio, sponsorStatus } from "./tx";
 
 const PORT = Number(process.env.GG_API_PORT || 8787);
 const ORIGIN = process.env.GG_API_ORIGIN || "*"; // set to https://app.gg-terminal.com in production
@@ -97,16 +105,57 @@ function send(res: http.ServerResponse, code: number, body: unknown) {
   res.writeHead(code, {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": ORIGIN,
+    "access-control-allow-headers": "content-type",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
     "cache-control": "no-store",
   });
-  res.end(JSON.stringify(body));
+  res.end(code === 204 ? undefined : JSON.stringify(body));
+}
+
+function readBody(req: http.IncomingMessage): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let d = "";
+    req.on("data", (c) => {
+      d += c;
+      if (d.length > 64_000) {
+        reject(new TxError(413, "body too large"));
+        req.destroy();
+      }
+    });
+    req.on("end", () => {
+      try {
+        resolve(d ? JSON.parse(d) : {});
+      } catch {
+        reject(new TxError(400, "bad json"));
+      }
+    });
+  });
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://x");
   const p = url.pathname.replace(/^\/live-api/, "");
   try {
-    if (req.method !== "GET") return send(res, 405, { error: "GET only" });
+    if (req.method === "OPTIONS") return send(res, 204, {});
+    if (req.method === "POST") {
+      const body = await readBody(req);
+      if (p === "/api/tx/buy") return send(res, 200, await buildBuy(body));
+      if (p === "/api/tx/sell") return send(res, 200, await buildSell(body));
+      if (p === "/api/tx/claim") return send(res, 200, await buildClaim(body));
+      if (p === "/api/tx/send") {
+        const r = await sendSigned(body);
+        cache.clear(); // prices moved
+        return send(res, 200, r);
+      }
+      if (p === "/api/faucet") return send(res, 200, await faucet(body));
+      return send(res, 404, { error: "unknown route" });
+    }
+    if (req.method !== "GET") return send(res, 405, { error: "method not allowed" });
+    if (p === "/api/sponsor") return send(res, 200, await cached("sponsor", 15_000, sponsorStatus));
+    if (p.startsWith("/api/portfolio/")) {
+      const w = p.split("/")[3];
+      return send(res, 200, await cached(`pf:${w}`, 4_000, () => portfolio(w, readJournal().markets)));
+    }
     if (p === "/api/health") return send(res, 200, { ok: true, cluster: cfg.cluster });
     if (p === "/api/markets") return send(res, 200, { cluster: cfg.cluster, markets: await cached("markets", 5_000, marketsWithPrices) });
     if (p.startsWith("/api/markets/")) {
@@ -134,6 +183,8 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { error: "unknown route" });
   } catch (e) {
+    if (e instanceof TxError) return send(res, e.code, { error: e.message });
+    console.error(p, e);
     return send(res, 500, { error: e instanceof Error ? e.message : String(e) });
   }
 });

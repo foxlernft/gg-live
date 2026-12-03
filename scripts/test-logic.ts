@@ -1,7 +1,7 @@
 /** Offline tests for market rules: npm test */
 import assert from "assert";
-import { decide, decidePre, linkGame, marketName, planOpen, preName, seedPriceBps, type Snapshot } from "../src/logic";
-import { parseLive, parsePostMatch, type PostMatch } from "../src/feed/opendota";
+import { decide, decidePre, linkFinished, linkGame, marketName, planOpen, preName, seedPriceBps, type Snapshot } from "../src/logic";
+import { parseLive, parsePostMatch, parseProMatches, type PostMatch } from "../src/feed/opendota";
 import { parseEvents, sameTeam } from "../src/feed/schedule";
 
 const O = { checkpointSec: 1200, openFromSec: 180, openUntilSec: 720, closeBufferSec: 60, minDurationSec: 300, requireLeague: true };
@@ -156,6 +156,19 @@ t("pre-match names fit 64 bytes", () => {
     assert.ok(Buffer.byteLength(nm) <= 64, nm);
   }
   assert.equal(preName("fb", "Spirit", "Tundra", 50.5), "M1 Spirit v Tundra: First blood Spirit?");
+});
+
+t("link pre-match market to first finished map", () => {
+  const pm = parseProMatches([
+    { match_id: 3, start_time: 10_000 + 4000, radiant_name: "Tundra Esports", dire_name: "Team Spirit" }, // map 2
+    { match_id: 2, start_time: 10_000 + 600, radiant_name: "Spirit", dire_name: "Tundra" }, // map 1
+    { match_id: 1, start_time: 10_000 - 7200, radiant_name: "Team Spirit", dire_name: "Tundra Esports" }, // older series
+    { match_id: 9, start_time: 10_000 + 700, radiant_name: "Liquid", dire_name: "Spirit" },
+    { match_id: 8, start_time: 10_000 }, // no names -> dropped
+  ]);
+  assert.equal(pm.length, 4);
+  assert.deepEqual(linkFinished("Team Spirit", "Tundra Esports", 10_000, pm, sameTeam), { matchId: "2", sideA: "radiant", startTime: 10_600 });
+  assert.equal(linkFinished("Team Spirit", "OG", 10_000, pm, sameTeam), null);
 });
 
 console.log(`\n${n} tests passed`);

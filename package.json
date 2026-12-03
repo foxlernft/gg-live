@@ -12,7 +12,9 @@
     "api": "tsx src/api.ts",
     "test": "tsx scripts/test-logic.ts",
     "diag": "tsx scripts/diag.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "sponsor": "tsx scripts/sponsor.ts",
+    "tx-e2e": "tsx scripts/tx-e2e.ts"
   },
   "dependencies": {
     "@anchor-lang/core": "^1.0.0",

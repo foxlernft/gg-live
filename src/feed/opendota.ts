@@ -127,3 +127,29 @@ export async function fetchPostMatch(matchId: string): Promise<PostMatch | null>
     return null;
   }
 }
+
+/** Recently finished pro matches (OpenDota /proMatches): used to link pre-match markets after the game. */
+export interface ProMatch {
+  matchId: string;
+  startTime: number; // unix sec
+  radiantName: string;
+  direName: string;
+  leagueName: string;
+}
+
+export function parseProMatches(rows: any[]): ProMatch[] {
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((r) => r && r.match_id && typeof r.start_time === "number" && r.radiant_name && r.dire_name)
+    .map((r) => ({
+      matchId: String(r.match_id),
+      startTime: r.start_time,
+      radiantName: String(r.radiant_name),
+      direName: String(r.dire_name),
+      leagueName: String(r.league_name ?? ""),
+    }));
+}
+
+export async function fetchProMatches(): Promise<ProMatch[]> {
+  return parseProMatches(await getJson(`${BASE}/proMatches`));
+}

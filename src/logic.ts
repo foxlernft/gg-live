@@ -100,6 +100,30 @@ export function linkGame(
 }
 
 /**
+ * Link a scheduled series to its FIRST map among finished pro matches:
+ * both teams match, map started no earlier than 30 min before the scheduled start
+ * and within 3 h after it. Returns the earliest such map.
+ */
+export function linkFinished(
+  teamA: string,
+  teamB: string,
+  scheduledStart: number,
+  matches: { matchId: string; startTime: number; radiantName: string; direName: string }[],
+  same: (x: string, y: string) => boolean,
+): { matchId: string; sideA: Side; startTime: number } | null {
+  const c = matches
+    .filter((m) => m.startTime >= scheduledStart - 1800 && m.startTime <= scheduledStart + 3 * 3600)
+    .map((m) => {
+      if (same(teamA, m.radiantName) && same(teamB, m.direName)) return { matchId: m.matchId, sideA: "radiant" as Side, startTime: m.startTime };
+      if (same(teamA, m.direName) && same(teamB, m.radiantName)) return { matchId: m.matchId, sideA: "dire" as Side, startTime: m.startTime };
+      return null;
+    })
+    .filter((x): x is { matchId: string; sideA: Side; startTime: number } => !!x)
+    .sort((a, b) => a.startTime - b.startTime);
+  return c[0] ?? null;
+}
+
+/**
  * Pre-match resolution. YES means:
  *   fb      team A draws first blood
  *   rosh20  Roshan is killed (by anyone) before 20:00 game time
