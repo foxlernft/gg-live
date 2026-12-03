@@ -39,7 +39,8 @@ export const cfg = {
   usdcMint: USDC[cluster],
   keypairPath: process.env.GG_KEYPAIR || path.resolve(__dirname, "..", "keys", `${cluster}-authority.json`),
   dataDir: process.env.GG_DATA_DIR || path.resolve(__dirname, "..", "data"),
-  opendotaKey: process.env.OPENDOTA_API_KEY || "",
+  opendotaKey: process.env.OPENDOTA_API_KEY || process.env.GG_OPENDOTA_KEY || "",
+  steamKey: process.env.GG_STEAM_KEY || "", // Valve Web API key: primary live source when set
 
   // Market design: "Radiant leads in net worth at <checkpoint> game time?"
   checkpointSec: num("GG_CHECKPOINT_SEC", 20 * 60), // 20:00 game time
@@ -53,6 +54,11 @@ export const cfg = {
 
   // Net-worth lead volatility for the opening price (gold per sqrt(second)); ~80 => ~2k gold per 10 min.
   sigmaGold: num("GG_SIGMA_GOLD", 80),
+  // fair-value keeper on live markets: off = GG_KEEPER=off
+  keeper: process.env.GG_KEEPER !== "off",
+  keeperBand: num("GG_KEEPER_BAND", 0.03), // act when |pool − fair| > 3 pp
+  keeperStepUsdc: num("GG_KEEPER_STEP_USDC", 15), // max per trade
+  keeperMarketUsdc: num("GG_KEEPER_MARKET_USDC", 80), // max total per market
   // Pre-match markets on map 1 of scheduled series (schedule: Polymarket Gamma)
   preEnabled: process.env.GG_PRE !== "no",
   preOpenLeadSec: num("GG_PRE_LEAD_SEC", 6 * 3600), // open when the series starts within this window

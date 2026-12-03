@@ -257,11 +257,14 @@ function Home({ markets, live, now, onTrade }: { markets: Market[]; live: LiveGa
   );
 }
 
+const LEAGUES: Record<number, string> = { 20635: "DreamLeague S30" };
+const leagueName = (id: number) => LEAGUES[id] ?? (id ? `Dota 2 · league ${id}` : "Dota 2");
+
 function FeatCard({ g, m }: { g: LiveGame; m?: Market }) {
   const lead = g.radiantLead;
   return (
     <a href={`#/m/${g.matchId}`} className="cut feat">
-      <div className="meta"><span>Dota 2 · {g.leagueId ? `league ${g.leagueId}` : "pub"}</span><span className="num gold" style={{ fontWeight: 800 }}>{clock(g.gameTimeSec)}</span></div>
+      <div className="meta"><span>{leagueName(g.leagueId)}</span><span className="num gold" style={{ fontWeight: 800 }}>{clock(g.gameTimeSec)}</span></div>
       <div className="teams" style={{ marginTop: 10 }}>
         <div className="team"><span className="side rad">RADIANT</span><span className="tname">{g.radiantName}</span></div>
         <div className="score"><span className="r">{g.radiantScore}</span><span className="s">:</span><span className="d">{g.direScore}</span></div>
@@ -288,7 +291,7 @@ function LiveRow({ g, m }: { g: LiveGame; m?: Market }) {
       </div>
       <div className="row-side">
         <span className="num gold" style={{ fontSize: 12, fontWeight: 800 }}>{clock(g.gameTimeSec)}</span>
-        <span style={{ fontSize: 10, color: "#7C8A9A" }}>{g.leagueId ? `L${g.leagueId}` : "pub"}</span>
+        <span style={{ fontSize: 10, color: "#7C8A9A" }}>{LEAGUES[g.leagueId] ?? (g.leagueId ? `L${g.leagueId}` : "pub")}</span>
         {m && <span style={{ fontSize: 10, color: "#3FE0C5", fontWeight: 700 }}>{t("YES")} {cents(yesPrice(m))}</span>}
       </div>
     </a>

@@ -4,6 +4,10 @@
 
 Built for the Solana **Perps & Prediction Markets** hackathon (December 2026). Runs on **devnet** with test USDC.
 
+**Try it:** Telegram [@GGLiveSol_bot](https://t.me/GGLiveSol_bot) · web [live.gg-terminal.com](https://live.gg-terminal.com) · public stats [`/live-api/api/stats`](https://live.gg-terminal.com/live-api/api/stats)
+
+Sign in with Telegram → tap **Get 1000 test USDC** → buy YES/NO on a live DreamLeague game. **No SOL, no seed phrase**: the wallet is created for you and every fee is sponsored.
+
 > Русская версия: [README.ru.md](README.ru.md)
 
 ## Why
@@ -37,6 +41,12 @@ Paradigm's pm-AMM ([paper](https://cn.paradigm.xyz/writing/pm-amm)) assumes "Gau
 - **Constant-product / LMSR** — loss to informed traders grows sharply near expiry; pm-AMM keeps it uniform.
 - **Parimutuel** — no price before the event and no exit; pm-AMM lets users buy and sell any time.
 
+**What it enables for us:** one small seed (50 test USDC) gives a usable price on a market that lives 10–15 minutes, with no market maker online. A fair-value keeper (`src/keeper.ts`) re-quotes it from the live gold lead every 30 s, using the same Φ model, so the pool tracks the game instead of waiting for the next trader.
+
+## Trading with zero SOL
+
+The user's wallet is a Privy embedded Solana wallet created at Telegram sign-in. The server builds each buy / sell / claim transaction with a **gas sponsor** as fee payer and rent payer for any new token accounts, signs it as sponsor, and the user's wallet signs it in the app. The sponsor's signature covers the whole message, so nothing can be altered after it is built; `/api/tx/send` only accepts transactions the server built in the last 2 minutes. `minOutput` comes from an on-chain simulation of the exact swap, not an estimate. Cost to the sponsor: ~0.006 SOL per new user (3 token accounts), ~0.00002 SOL per trade.
+
 ## Settlement: never guessed
 
 1. **Live snapshot** with game time inside [checkpoint, checkpoint + 60 s], or
@@ -50,17 +60,23 @@ The evidence itself is published in the journal / API, so anyone can recompute t
 ## Architecture
 
 ```
-OpenDota /live ─┐                       ┌─ pm-AMM program (Solana devnet)
-Polymarket      ├─> bot (src/bot.ts) ───┤   create · resolve · withdraw seed
-schedule ───────┘    │                  └─ SPL Memo receipts
-                     └─> data/<cluster>-journal.json ─> API (src/api.ts) ─> Telegram Mini App / web
+Valve Steam API (live) ─┐                          ┌─ pm-AMM program (Solana devnet)
+OpenDota (post-match) ──┼─> bot (src/bot.ts) ──────┤   create · keep fair price · resolve · recover seed
+Polymarket schedule ────┘    │                     └─ SPL Memo receipts
+                             └─> journal + live snapshot ─> API (src/api.ts) ─┬─> Telegram Mini App / web (app/)
+                                                     sponsored tx builder ────┘   Privy wallet signs
 ```
 
 - `src/logic.ts` — market rules (pure functions, covered by tests)
-- `src/feed/opendota.ts`, `src/feed/schedule.ts` — data sources and team matching
-- `src/bot.ts` — open / link / snapshot / resolve / recover seed
-- `src/api.ts` — read-only API: `/api/markets` (with on-chain YES price), `/api/live`, `/api/stats`
-- `scripts/smoke.ts` — full market lifecycle on devnet
+- `src/keeper.ts` — fair-value keeper for live markets
+- `src/feed/steam.ts` — live league games from Valve (net worth per hero → lead)
+- `src/feed/opendota.ts`, `src/feed/schedule.ts` — post-match data, schedule and team matching
+- `src/bot.ts` — open / link / snapshot / keep / resolve / recover seed
+- `src/tx.ts` — sponsored buy / sell / claim transactions, faucet proxy, portfolio
+- `src/api.ts` — API: markets with on-chain price, live games, history, stats, trading routes
+- `src/tg.ts` — Telegram bot: profile texts, menu button, /start
+- `app/` — Telegram Mini App (Vite + React, Privy)
+- `scripts/smoke.ts`, `scripts/tx-e2e.ts` — on-chain end-to-end checks (market lifecycle; a 0-SOL user buys and sells)
 
 ## Run (devnet)
 
@@ -79,11 +95,24 @@ Main settings (env): `GG_CLUSTER` (devnet|mainnet, mainnet also needs `GG_I_UNDE
 ## Status
 
 - [x] Live and pre-match market bot with automatic settlement and on-chain receipts
-- [x] Read-only API
-- [ ] Telegram Mini App + web app (Privy embedded Solana wallet, sponsored fees)
-- [ ] Fair-value keeper for live markets
+- [x] Live data straight from Valve; tournament filter (currently DreamLeague Season 30)
+- [x] Telegram Mini App: Telegram sign-in, embedded Solana wallet, buy / sell / claim with sponsored fees
+- [x] Fair-value keeper for live markets
+- [ ] Public stats page in the app
 - [ ] Opening prices from bookmaker consensus
-- [ ] Public stats page
+
+## Built during the hackathon
+
+Everything in this repository was written during the hackathon, starting December 1, 2026: the market bot, settlement and receipts, the keeper, the sponsored-transaction API, the Telegram bot and the Mini App. The author's earlier project, GG Terminal (a Polymarket esports terminal), shares no code with it; GG Live only reuses the idea of listing esports matches.
+
+## Third-party components
+
+- [PREDICT pm-AMM](https://predict-pm-amm.dev) program and `@pm-amm/sdk` — market creation, swaps, resolution
+- [Privy](https://privy.io) — Telegram login and embedded Solana wallets
+- Valve Steam Web API (`GetLiveLeagueGames`) — live game state
+- [OpenDota API](https://docs.opendota.com) — post-match data and objectives for settlement
+- Polymarket Gamma API — public match schedule
+- Solana web3.js, SPL Token, SPL Memo; Vite, React
 
 ## Risks we take seriously
 

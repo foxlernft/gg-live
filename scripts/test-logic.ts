@@ -3,6 +3,9 @@ import assert from "assert";
 import { decide, decidePre, linkFinished, linkGame, marketName, planOpen, preName, seedPriceBps, type Snapshot } from "../src/logic";
 import { parseLive, parsePostMatch, parseProMatches, type PostMatch } from "../src/feed/opendota";
 import { onlyLeagues, parseEvents, sameTeam } from "../src/feed/schedule";
+import { parseSteamLive } from "../src/feed/steam";
+import { planKeeper, priceAfterBuy, type PoolView } from "../src/keeper";
+import { priceFromReserves } from "@pm-amm/sdk/math";
 
 const O = { checkpointSec: 1200, openFromSec: 180, openUntilSec: 720, closeBufferSec: 60, minDurationSec: 300, requireLeague: true };
 let n = 0;
@@ -180,6 +183,32 @@ t("league filter keeps only DreamLeague", () => {
   ]);
   const kept = onlyLeagues(rows, /dreamleague/i).map((r) => r.key);
   if (kept.join(",") !== "pm1,pm3") throw new Error(`got ${kept}`);
+});
+
+t("steam live: net-worth lead, skip draft, dedupe", () => {
+  const p = (nw: number) => ({ net_worth: nw });
+  const g = parseSteamLive({ result: { games: [
+    { match_id: 9, league_id: 20635, radiant_team: { team_name: "PARIVISION" }, dire_team: { team_name: "Team Lynx" },
+      scoreboard: { duration: 1200.4, radiant: { score: 20, players: [p(10000), p(9000)] }, dire: { score: 15, players: [p(8000), p(7000)] } } },
+    { match_id: 9, league_id: 20635, scoreboard: { duration: 900, radiant: { players: [] }, dire: { players: [] } } },
+    { match_id: 10, league_id: 20635, scoreboard: { duration: 0 } },
+  ] } });
+  if (g.length !== 1) throw new Error(`len ${g.length}`);
+  if (g[0].radiantLead !== 4000 || g[0].gameTimeSec !== 1200 || g[0].radiantName !== "PARIVISION") throw new Error(JSON.stringify(g[0]));
+});
+
+t("keeper: no trade inside band, moves toward fair, respects cap", () => {
+  // symmetric pool at 50%: reserves equal, lEff chosen so price is 0.5
+  const lEff = 100;
+  const pool: PoolView = { ry: 40, rn: 40, lEff, unit: 1, price: priceFromReserves(40, 40, lEff) };
+  if (Math.abs(pool.price - 0.5) > 0.01) throw new Error(`base price ${pool.price}`);
+  if (planKeeper(pool, 0.52) !== null) throw new Error("traded inside band");
+  const up = planKeeper(pool, 0.65)!;
+  if (up.side !== "yes" || up.to < 0.6 || up.to > 0.66) throw new Error(`up ${JSON.stringify(up)}`);
+  const down = planKeeper(pool, 0.35)!;
+  if (down.side !== "no" || down.to > 0.4) throw new Error(`down ${JSON.stringify(down)}`);
+  const capped = planKeeper(pool, 0.9, 0.03, 1)!;
+  if (capped.usdc !== 1 || priceAfterBuy(pool, "yes", 1) !== capped.to) throw new Error(`cap ${JSON.stringify(capped)}`);
 });
 
 console.log(`\n${n} tests passed`);

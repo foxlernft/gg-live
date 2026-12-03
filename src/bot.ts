@@ -18,8 +18,10 @@ import { cfg, loadKeypair } from "./config";
 import { makeClient, sendMemo, sha256Hex, txUrl, accountUrl, usdcBalance } from "./chain";
 import { fetchLiveGames, fetchPostMatch, fetchProMatches, type LiveGame, type PostMatch, type ProMatch } from "./feed/opendota";
 import { fetchUpcoming, sameTeam, type Scheduled } from "./feed/schedule";
+import { fetchSteamLive } from "./feed/steam";
 import { decide, decidePre, linkFinished, linkGame, marketName, planOpen, preName, seedPriceBps, PRE_KINDS, type Decision, type PreKind } from "./logic";
 import { load, save, type MarketRec } from "./store";
+import { planKeeper, poolView } from "./keeper";
 
 type State = ReturnType<typeof load>;
 
@@ -46,16 +48,38 @@ function budget(state: State) {
   };
 }
 
-async function canSeed(state: State): Promise<boolean> {
+// Live markets are the product; pre-match must never starve them. Pre-match keeps LIVE_RESERVE
+// seeds of balance and open slots free for live games.
+const LIVE_RESERVE = 2;
+let faucetAt = 0;
+
+async function canSeed(state: State, kind: "live" | "pre" = "live"): Promise<boolean> {
   const b = budget(state);
-  if (b.openCount >= cfg.maxOpenMarkets) return false;
-  if (b.seedLocked + cfg.seedUsdc > cfg.maxSeedTotalUsdc) {
-    log("seed budget reached");
+  const reserve = kind === "pre" ? LIVE_RESERVE : 0;
+  if (b.openCount >= cfg.maxOpenMarkets - reserve) return false;
+  if (b.seedLocked + cfg.seedUsdc * (1 + reserve) > cfg.maxSeedTotalUsdc) {
+    if (kind === "live") log("seed budget reached");
     return false;
   }
-  const bal = await usdcBalance(client, kp.publicKey);
-  if (bal < cfg.seedUsdc) {
-    log(`USDC balance ${bal} < seed ${cfg.seedUsdc}; top up (devnet: npm run faucet)`);
+  let bal = await usdcBalance(client, kp.publicKey);
+  const need = cfg.seedUsdc * (1 + reserve);
+  if (bal < need && cfg.cluster === "devnet" && now() - faucetAt > 3600) {
+    faucetAt = now();
+    try {
+      const r = await fetch("https://pm-amm-devnet.vercel.app/api/faucet", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ wallet: kp.publicKey.toBase58() }),
+      });
+      log(`auto-faucet: HTTP ${r.status}`);
+      await new Promise((res) => setTimeout(res, 4000));
+      bal = await usdcBalance(client, kp.publicKey);
+    } catch (e) {
+      log(`auto-faucet error: ${errMsg(e)}`);
+    }
+  }
+  if (bal < need) {
+    if (kind === "live") log(`USDC balance ${bal} < ${need} needed; top up (devnet: npm run faucet)`);
     return false;
   }
   return true;
@@ -116,7 +140,7 @@ async function openPre(state: State) {
     for (const kind of PRE_KINDS) {
       const key = `${s.key}:${kind}`;
       if (state.markets[key]) continue;
-      if (!(await canSeed(state))) return;
+      if (!(await canSeed(state, "pre"))) return;
       const name = preName(kind, s.teamA, s.teamB, cfg.preKillsLine);
       const initialPriceBps = cfg.prePriceBps[kind] ?? 5000;
       try {
@@ -314,6 +338,7 @@ async function recoverSeed(m: MarketRec) {
 // instead of calling OpenDota itself, so the app costs zero extra calls.
 const liveFile = path.join(cfg.dataDir, `${cfg.cluster}-live.json`);
 let liveAt = 0;
+let lastSrc = "";
 let backoffUntil = 0; // after HTTP 429 every extra call is wasted (and may still count against the quota)
 let lastGames: LiveGame[] = [];
 function hotWindow(state: State): boolean {
@@ -326,20 +351,37 @@ function hotWindow(state: State): boolean {
 async function cycle() {
   const state = load();
   let games: LiveGame[] = lastGames;
-  const every = hotWindow(state) ? cfg.pollSec : 300;
-  if (now() >= backoffUntil && now() - liveAt >= every - 2) {
-    try {
-      const all = await fetchLiveGames();
+  // Steam has no practical quota: poll every cycle. OpenDota (fallback): only in the hot window.
+  const every = cfg.steamKey || hotWindow(state) ? cfg.pollSec : 300;
+  if (now() - liveAt >= every - 2) {
+    let all: LiveGame[] | null = null;
+    let src = "steam";
+    if (cfg.steamKey) {
+      try {
+        all = await fetchSteamLive(cfg.steamKey, cfg.leagueIds.includes("all") ? [] : cfg.leagueIds);
+      } catch (e) {
+        log(`steam live error: ${errMsg(e)} — falling back to OpenDota`);
+      }
+    }
+    if (!all && now() >= backoffUntil) {
+      src = "opendota";
+      try {
+        all = await fetchLiveGames();
+      } catch (e) {
+        const msg = errMsg(e);
+        if (/\b429\b/.test(msg)) {
+          backoffUntil = now() + 900;
+          log(`live feed: OpenDota rate limit (429), pausing OpenDota 15 min`);
+        } else log(`live feed error: ${msg}`);
+      }
+    }
+    if (all) {
       games = lastGames = cfg.leagueIds.includes("all") ? all.filter((g) => g.leagueId > 0) : all.filter((g) => cfg.leagueIds.includes(String(g.leagueId)));
       liveAt = now();
-      fs.writeFileSync(liveFile + ".tmp", JSON.stringify({ at: liveAt, games }));
+      if (games.length && src !== lastSrc) log(`live source: ${src}, ${games.length} game(s)`);
+      lastSrc = src;
+      fs.writeFileSync(liveFile + ".tmp", JSON.stringify({ at: liveAt, source: src, games }));
       fs.renameSync(liveFile + ".tmp", liveFile);
-    } catch (e) {
-      const msg = errMsg(e);
-      if (/\b429\b/.test(msg)) {
-        backoffUntil = now() + 900;
-        log(`live feed: OpenDota rate limit (429), pausing live polling 15 min`);
-      } else log(`live feed error: ${msg}`);
     }
   }
   await refreshSchedule();
@@ -348,7 +390,43 @@ async function cycle() {
   linkFromPro(state);
   await resolveAll(state);
   await openLive(state, games);
+  await keep(state, games);
   await openPre(state);
+}
+
+/** Move each open live market toward its fair value from the current net-worth lead. */
+async function keep(state: State, games: LiveGame[]) {
+  if (!cfg.keeper) return;
+  const byId = new Map(games.map((g) => [g.matchId, g]));
+  for (const m of Object.values(state.markets)) {
+    if (m.kind !== "nw20" || m.status !== "open") continue;
+    const g = byId.get(m.matchId);
+    if (!g || now() > m.endTs - 20 || g.gameTimeSec >= m.checkpointSec) continue;
+    const k = (m.keeper ??= { spentUsdc: 0, trades: 0 });
+    const budgetLeft = cfg.keeperMarketUsdc - k.spentUsdc;
+    if (budgetLeft < 0.5) continue;
+    try {
+      const pda = new PublicKey(m.marketPda);
+      const acc = await client.fetchMarket(pda);
+      if (!acc) continue;
+      const pool = poolView(acc, now());
+      const target = seedPriceBps(g.radiantLead, m.checkpointSec - g.gameTimeSec, cfg.sigmaGold) / 10_000;
+      const step = planKeeper(pool, target, cfg.keeperBand, Math.min(cfg.keeperStepUsdc, budgetLeft));
+      if (!step) continue;
+      if ((await usdcBalance(client, kp.publicKey)) < step.usdc + 1) continue;
+      const est = Math.max(0, (step.side === "yes" ? 1 / Math.max(step.to, 0.01) : 1 / Math.max(1 - step.to, 0.01)) * step.usdc * 0.98);
+      const minOut = Math.max(1, Math.floor(est * 0.85 * 1e6)); // generous: the off-chain estimate drifts a few %
+      const sig = await client.send.swap(pda, step.side === "yes" ? "usdcToYes" : "usdcToNo", Math.round(step.usdc * 1e6), minOut);
+      k.spentUsdc = Math.round((k.spentUsdc + step.usdc) * 100) / 100;
+      k.trades++;
+      k.lastAt = now();
+      k.lastSig = sig;
+      save(state);
+      log(`KEEPER ${m.name} | t=${g.gameTimeSec}s lead=${g.radiantLead} | ${(step.from * 100).toFixed(1)}% -> fair ${(step.target * 100).toFixed(1)}% | buy ${step.side.toUpperCase()} $${step.usdc}  ${txUrl(sig)}`);
+    } catch (e) {
+      log(`keeper ${m.name}: ${errMsg(e)}`);
+    }
+  }
 }
 
 /** One-time: markets that gave up before proMatches linking existed get another chance. */

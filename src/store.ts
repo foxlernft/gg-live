@@ -48,6 +48,7 @@ export interface MarketRec {
   };
   lp?: { withdrawSig?: string; claimSig?: string; residualSig?: string; error?: string };
   note?: string;
+  keeper?: { spentUsdc: number; trades: number; lastAt?: number; lastSig?: string };
 }
 
 interface State {
