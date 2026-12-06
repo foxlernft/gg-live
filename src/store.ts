@@ -3,7 +3,7 @@ import path from "path";
 import { cfg, ensureDir } from "./config";
 import type { Snapshot } from "./logic";
 
-export type Status = "open" | "closed" | "resolved" | "manual";
+export type Status = "open" | "closed" | "resolved" | "manual" | "void"; // void: cannot be settled fairly (never played, or played while still tradable)
 
 export type Kind = "nw20" | "fb" | "rosh20" | "kills" | "tower1";
 
@@ -48,6 +48,7 @@ export interface MarketRec {
   };
   lp?: { withdrawSig?: string; claimSig?: string; residualSig?: string; error?: string };
   note?: string;
+  retryFrom?: number; // manual market given another settlement window from this time
   keeper?: { spentUsdc: number; trades: number; lastAt?: number; lastSig?: string };
 }
 

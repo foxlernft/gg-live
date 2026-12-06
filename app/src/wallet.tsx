@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
 import { useWallets, useSignTransaction, useExportWallet } from "@privy-io/react-auth/solana";
-import { b64ToBytes, bytesToB64, fetchPortfolio, txSend, type Portfolio } from "./api";
+import { b64ToBytes, bytesToB64, fetchPortfolio, setDisplayName, txSend, type Portfolio } from "./api";
 
 export const PRIVY_APP_ID = import.meta.env.VITE_PRIVY_APP_ID || "cmx6raj85024n0iiftdv8oshe";
 
@@ -53,6 +53,7 @@ export function useGG() {
   }, [wallet, signTransaction, refresh]);
 
   const tgName = user?.telegram?.username ? `@${user.telegram.username}` : user?.telegram?.firstName ?? null;
+  useEffect(() => { setDisplayName(tgName); }, [tgName]);
   return { ready, authenticated, login, logout, address, pf, refresh, signAndSend, tgName, exportWallet: () => address && exportWallet({ address }) };
 }
 export type GG = ReturnType<typeof useGG>;

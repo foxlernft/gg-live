@@ -16,7 +16,7 @@ import { BN } from "@anchor-lang/core";
 import { mapAnchorError } from "@pm-amm/sdk";
 import { cfg, loadKeypair } from "./config";
 import { makeClient, sendMemo, sha256Hex, txUrl, accountUrl, usdcBalance } from "./chain";
-import { fetchLiveGames, fetchPostMatch, fetchProMatches, type LiveGame, type PostMatch, type ProMatch } from "./feed/opendota";
+import { fetchLiveGames, fetchPostMatch, fetchProMatches, requestParse, type LiveGame, type PostMatch, type ProMatch } from "./feed/opendota";
 import { fetchUpcoming, sameTeam, type Scheduled } from "./feed/schedule";
 import { fetchSteamLive } from "./feed/steam";
 import { decide, decidePre, linkFinished, linkGame, marketName, planOpen, preName, seedPriceBps, PRE_KINDS, type Decision, type PreKind } from "./logic";
@@ -181,7 +181,7 @@ function linkFromPro(state: State) {
   let changed = false;
   for (const m of Object.values(state.markets)) {
     if (m.kind === "nw20" || m.matchId || !m.teamA || !m.teamB || !m.scheduledStart) continue;
-    if (m.status === "resolved" || m.status === "manual") continue;
+    if (m.status === "resolved" || m.status === "manual" || m.status === "void") continue;
     const l = linkFinished(m.teamA, m.teamB, m.scheduledStart, pro, sameTeam);
     if (!l) continue;
     m.matchId = l.matchId;
@@ -200,7 +200,7 @@ function track(state: State, games: LiveGame[]) {
   const byId = new Map(games.map((g) => [g.matchId, g]));
   let changed = false;
   for (const m of Object.values(state.markets)) {
-    if (m.status === "resolved" || m.status === "manual") continue;
+    if (m.status === "resolved" || m.status === "manual" || m.status === "void") continue;
 
     // pre-match: link to the first live game of these two teams seen after the market opened
     // (only within 75 min of the scheduled start, so a restarted bot never links map 2 by mistake)
@@ -244,7 +244,7 @@ async function postFor(m: MarketRec): Promise<PostMatch | null> {
 }
 
 async function decideFor(m: MarketRec): Promise<Decision> {
-  const since = now() - m.endTs;
+  const since = now() - Math.max(m.endTs, m.retryFrom ?? 0);
   if (m.kind === "nw20") {
     const needPost = !m.snapshots.some((s) => s.gameTimeSec >= m.checkpointSec);
     const post = needPost ? await postFor(m) : null;
@@ -270,7 +270,7 @@ function ruleText(m: MarketRec): string {
 
 async function resolveAll(state: State) {
   for (const m of Object.values(state.markets)) {
-    if (m.status === "resolved" || m.status === "manual") continue;
+    if (m.status === "resolved" || m.status === "manual" || m.status === "void") continue;
     if (now() < m.endTs) continue;
     if (m.status === "open") {
       m.status = "closed";
@@ -392,6 +392,7 @@ async function cycle() {
   await openLive(state, games);
   await keep(state, games);
   await openPre(state);
+  await triageManual(state);
 }
 
 /** Move each open live market toward its fair value from the current net-worth lead. */
@@ -427,6 +428,33 @@ async function keep(state: State, games: LiveGame[]) {
       log(`keeper ${m.name}: ${errMsg(e)}`);
     }
   }
+}
+
+// Manual-review triage (v0.8):
+//  - never played / played while still tradable -> void (cannot be settled fairly; shown as such)
+//  - waiting on data (no snapshot, unparsed replay, match not found yet) -> one more 24 h window,
+//    with a replay parse requested from OpenDota (works with an API key)
+const VOID_NOTES = [/series never found in pro matches/i, /before trading closed/i, /series never seen live/i];
+const RETRY_NOTES = [/no live snapshot near checkpoint/i, /not finished \/ not found/i, /parsed post-match/i];
+async function triageManual(state: State) {
+  let changed = 0;
+  for (const m of Object.values(state.markets)) {
+    if (m.status !== "manual" || !m.note) continue;
+    if (VOID_NOTES.some((r) => r.test(m.note!))) {
+      m.status = "void";
+      m.note = `void: ${m.note}`;
+      changed++;
+      log(`VOID ${m.name} — ${m.note}`);
+    } else if (RETRY_NOTES.some((r) => r.test(m.note!)) && !m.retryFrom && m.matchId) {
+      const ok = await requestParse(m.matchId).catch(() => false);
+      m.retryFrom = now() + 21 * 3600; // give-up clock restarts: 3 h + 21 h = 24 h more
+      m.status = "closed";
+      m.note = undefined;
+      changed++;
+      log(`RETRY ${m.name} — replay parse ${ok ? "requested" : "request failed"}, 24 h more`);
+    }
+  }
+  if (changed) save(state);
 }
 
 /** One-time: markets that gave up before proMatches linking existed get another chance. */

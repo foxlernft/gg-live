@@ -1,5 +1,18 @@
 // Tiny RU/EN dictionary. Default English; RU via the header switch (saved in localStorage).
 const RU: Record<string, string> = {
+  "void — not settled": "аннулирован — без расчёта",
+  "Stats unavailable, retrying…": "Статистика недоступна, пробуем ещё…",
+  "On-chain activity": "Активность в блокчейне",
+  "Traders": "Трейдеры",
+  "Trades": "Сделки",
+  "Volume": "Объём",
+  "Fees to LPs": "Комиссии LP",
+  "P&L, test USDC": "P&L, тестовые USDC",
+  "No trades yet — be the first on a live DreamLeague game.": "Сделок пока нет — будь первым на live-игре DreamLeague.",
+  "you": "ты",
+  "trades": "сделок",
+  "volume": "объём",
+  "Counted from on-chain pm-AMM transactions. Open positions at the current pool price.": "Считается по транзакциям pm-AMM в блокчейне. Открытые позиции — по текущей цене пула.",
   "In play — awaiting result": "Идёт — ждём итог",
   "started": "начался",
   "Cancelled": "Отменено",

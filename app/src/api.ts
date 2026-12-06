@@ -32,7 +32,7 @@ export interface Market {
   open_radiant_lead: number;
   initial_price_bps: number;
   trading_closes_at: number;
-  status: "open" | "closed" | "resolved" | "manual";
+  status: "open" | "closed" | "resolved" | "manual" | "void";
   create_tx: string;
   resolution: Resolution | null;
   note: string | null;
@@ -89,11 +89,18 @@ export interface Position { market: string; name: string; status: Market["status
 export interface Portfolio { wallet: string; usdc: number; sol: number; positions: Position[] }
 
 export const fetchPortfolio = (w: string) => get<Portfolio>(`/portfolio/${w}`);
+// display name for the leaderboard (Telegram handle); set once after sign-in
+let displayName: string | null = null;
+export const setDisplayName = (n: string | null) => { displayName = n; };
 export const txBuy = (wallet: string, market: string, side: "yes" | "no", usdc: number) =>
-  post<{ tx: string; quote: { expectedShares: number; priceAfter: number } }>("/tx/buy", { wallet, market, side, usdc });
+  post<{ tx: string; quote: { expectedShares: number; priceAfter: number } }>("/tx/buy", { wallet, market, side, usdc, name: displayName });
 export const txSell = (wallet: string, market: string, side: "yes" | "no", shares: number) =>
-  post<{ tx: string; quote: { expectedUsdc: number } }>("/tx/sell", { wallet, market, side, shares });
-export const txClaim = (wallet: string, market: string) => post<{ tx: string }>("/tx/claim", { wallet, market });
+  post<{ tx: string; quote: { expectedUsdc: number } }>("/tx/sell", { wallet, market, side, shares, name: displayName });
+export const txClaim = (wallet: string, market: string) => post<{ tx: string }>("/tx/claim", { wallet, market, name: displayName });
+
+export interface Leader { wallet: string; name: string | null; pnl: number; volume: number; trades: number; markets: number }
+export interface Board { users: number; trades: number; volumeUsdc: number; feesUsdc: number; markets: number; since: number | null; leaders: Leader[] }
+export const fetchBoard = () => get<Board>("/leaderboard");
 export const txSend = (tx: string) => post<{ signature: string }>("/tx/send", { tx });
 export const faucet = (wallet: string) => post<{ ok: boolean }>("/faucet", { wallet });
 

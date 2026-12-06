@@ -153,3 +153,10 @@ export function parseProMatches(rows: any[]): ProMatch[] {
 export async function fetchProMatches(): Promise<ProMatch[]> {
   return parseProMatches(await getJson(`${BASE}/proMatches`));
 }
+
+/** Ask OpenDota to parse a replay (needed for objectives / per-minute gold). Needs an API key to be reliable. */
+export async function requestParse(matchId: string): Promise<boolean> {
+  const u = `https://api.opendota.com/api/request/${matchId}${cfg.opendotaKey ? `?api_key=${cfg.opendotaKey}` : ""}`;
+  const r = await fetch(u, { method: "POST" });
+  return r.ok;
+}

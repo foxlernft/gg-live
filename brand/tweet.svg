@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675">
+  <defs>
+    <radialGradient id="bg" cx="25%" cy="30%" r="95%"><stop offset="0" stop-color="#16202D"/><stop offset="1" stop-color="#06090D"/></radialGradient>
+    <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#1B2430" stroke-width="1"/></pattern>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD27A"/><stop offset="1" stop-color="#E09A1F"/></linearGradient>
+    <linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3FE0C5" stop-opacity=".35"/><stop offset="1" stop-color="#3FE0C5" stop-opacity="0"/></linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0F2B29"/><stop offset=".5" stop-color="#111823"/><stop offset="1" stop-color="#2A150D"/></linearGradient>
+  </defs>
+  <rect width="1200" height="675" fill="url(#bg)"/>
+  <rect width="1200" height="675" fill="url(#grid)" opacity=".55"/>
+
+  <!-- logo -->
+  <svg x="64" y="56" width="64" height="64" viewBox="76 76 360 360">
+    <path d="M136 76H436V376L376 436H76V136Z" fill="url(#gold)"/><g fill="#0B0F15"><path d="M132 160H248V196H168V316H212V272H190V240H248V352H132Z"/><path d="M264 160H380V196H300V316H344V272H322V240H380V352H264Z"/></g>
+    <path d="M132 398L200 380L244 392L364 362" fill="none" stroke="#0B0F15" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/><path d="M344 350L382 358L360 390Z" fill="#0B0F15"/>
+  </svg>
+  <text x="146" y="100" font-family="DejaVu Sans" font-weight="bold" font-size="30" letter-spacing="4" fill="#E9EEF3">GG LIVE</text>
+
+  <!-- headline -->
+  <text x="64" y="214" font-family="DejaVu Sans" font-weight="bold" font-size="44" fill="#E9EEF3">Bet on what happens</text>
+  <text x="64" y="268" font-family="DejaVu Sans" font-weight="bold" font-size="44" fill="#F2B544">inside the game.</text>
+  <text x="66" y="318" font-family="DejaVu Sans" font-size="22" fill="#9FB0C0">In-game Dota 2 markets on Solana</text>
+
+  <!-- market chips -->
+  <g font-family="DejaVu Sans" font-size="20" font-weight="bold">
+    <rect x="64" y="378" width="320" height="52" fill="#151227" stroke="#B49CFF"/><text x="224" y="411" text-anchor="middle" fill="#C9B8FF">Roshan before 20:00?</text>
+    <rect x="64" y="444" width="320" height="52" fill="#1A1412" stroke="#FF8A5C"/><text x="224" y="477" text-anchor="middle" fill="#FFB59A">First blood?</text>
+    <rect x="64" y="510" width="320" height="52" fill="#1C170D" stroke="#F2B544"/><text x="224" y="543" text-anchor="middle" fill="#F2B544">Net-worth lead @20:00?</text>
+  </g>
+  <text x="66" y="616" font-family="DejaVu Sans" font-size="19" fill="#7C8A9A">No SOL needed · auto-settled · receipt on-chain</text>
+
+  <!-- live market card -->
+  <g transform="translate(640 120)">
+    <path d="M24 0H500V408L476 432H0V24Z" fill="url(#card)" stroke="#F2B544" stroke-opacity=".45" stroke-width="2"/>
+    <circle cx="34" cy="38" r="7" fill="#FF5A4E"/>
+    <text x="50" y="45" font-family="DejaVu Sans" font-weight="bold" font-size="17" letter-spacing="2" fill="#E9EEF3">LIVE · DREAMLEAGUE S30</text>
+    <text x="474" y="45" text-anchor="end" font-family="DejaVu Sans Mono" font-weight="bold" font-size="20" fill="#F2B544">14:32</text>
+
+    <text x="28" y="98" font-family="DejaVu Sans" font-size="13" font-weight="bold" letter-spacing="2" fill="#3FE0C5">RADIANT</text>
+    <text x="474" y="98" text-anchor="end" font-family="DejaVu Sans" font-size="13" font-weight="bold" letter-spacing="2" fill="#FF8A5C">DIRE</text>
+    <text x="210" y="102" text-anchor="end" font-family="DejaVu Sans" font-weight="bold" font-size="34" fill="#3FE0C5">17</text>
+    <text x="250" y="102" text-anchor="middle" font-family="DejaVu Sans" font-weight="bold" font-size="30" fill="#3A4556">:</text>
+    <text x="290" y="102" font-family="DejaVu Sans" font-weight="bold" font-size="34" fill="#FF8A5C">11</text>
+
+    <text x="28" y="150" font-family="DejaVu Sans" font-size="14" font-weight="bold" letter-spacing="2" fill="#9FB0C0">NET-WORTH LEAD</text>
+    <text x="474" y="150" text-anchor="end" font-family="DejaVu Sans Mono" font-weight="bold" font-size="24" fill="#3FE0C5">+1,240</text>
+    <!-- graph -->
+    <line x1="28" y1="250" x2="474" y2="250" stroke="#2A3442" stroke-dasharray="4 4"/>
+    <path d="M28 252 L70 256 L110 246 L150 240 L190 248 L230 230 L270 222 L310 214 L350 200 L390 196 L430 184 L474 176 L474 250 L28 250Z" fill="url(#area)"/>
+    <path d="M28 252 L70 256 L110 246 L150 240 L190 248 L230 230 L270 222 L310 214 L350 200 L390 196 L430 184 L474 176" fill="none" stroke="#3FE0C5" stroke-width="3" stroke-linejoin="round"/>
+    <circle cx="474" cy="176" r="6" fill="#06090D" stroke="#3FE0C5" stroke-width="3"/>
+
+    <text x="28" y="306" font-family="DejaVu Sans" font-weight="bold" font-size="19" fill="#E9EEF3">Radiant leads in net worth at 20:00?</text>
+    <rect x="28" y="326" width="216" height="72" fill="#3FE0C5"/>
+    <text x="48" y="354" font-family="DejaVu Sans" font-weight="bold" font-size="15" fill="#04201B">YES</text>
+    <text x="224" y="378" text-anchor="end" font-family="DejaVu Sans Mono" font-weight="bold" font-size="32" fill="#04201B">80¢</text>
+    <rect x="258" y="326" width="216" height="72" fill="#FF8A5C"/>
+    <text x="278" y="354" font-family="DejaVu Sans" font-weight="bold" font-size="15" fill="#2A0F04">NO</text>
+    <text x="454" y="378" text-anchor="end" font-family="DejaVu Sans Mono" font-weight="bold" font-size="32" fill="#2A0F04">20¢</text>
+  </g>
+  <text x="890" y="600" text-anchor="middle" font-family="DejaVu Sans" font-size="18" fill="#7C8A9A">priced by the PREDICT pm-AMM</text>
+  <text x="890" y="630" text-anchor="middle" font-family="DejaVu Sans" font-weight="bold" font-size="20" fill="#F2B544">t.me/GGLiveSol_bot</text>
+</svg>

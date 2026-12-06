@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { clock, faucet, fetchHistory, fetchLive, fetchMarkets, solscanAcc, solscanTx, txBuy, txClaim, txSell, yesPrice, type Kind, type LiveGame, type Market } from "./api";
+import { clock, faucet, fetchBoard, fetchHistory, fetchLive, fetchMarkets, solscanAcc, solscanTx, txBuy, txClaim, txSell, yesPrice, type Board, type Kind, type LiveGame, type Market } from "./api";
 import { useGG, type GG } from "./wallet";
 import { lang, setLang, t } from "./i18n";
 
@@ -95,6 +95,7 @@ const eventKey = (m: Market) => m.key.split(":")[0];
 function statusLabel(m: Market, now: number) {
   if (m.status === "resolved") return `${t("Result")}: ${m.resolution?.side === "yes" ? t("YES") : t("NO")}`;
   if (m.status === "manual") return t("manual review");
+  if (m.status === "void") return t("void — not settled");
   if (m.status === "closed" || now >= m.trading_closes_at) return t("awaiting result");
   return `${t("trading closes in")} ${clock(m.trading_closes_at - now)}`;
 }
@@ -188,7 +189,7 @@ function MarketCard({ m, now, onTrade }: { m: Market; now: number; onTrade: (m: 
 
 function PropCard({ m, now, onTrade }: { m: Market; now: number; onTrade: (m: Market, side: "yes" | "no") => void }) {
   const p = yesPrice(m);
-  const done = m.status === "resolved" || m.status === "manual";
+  const done = m.status === "resolved" || m.status === "manual" || m.status === "void";
   const inner = (
     <>
       <div className="prop-top">
@@ -226,7 +227,7 @@ function Home({ markets, live, now, onTrade }: { markets: Market[]; live: LiveGa
   const feat = games[0];
   const rest = games.slice(1, 9);
 
-  const pre = markets.filter((m) => m.kind !== "nw20" && m.status !== "resolved" && m.status !== "manual");
+  const pre = markets.filter((m) => m.kind !== "nw20" && m.status !== "resolved" && m.status !== "manual" && m.status !== "void");
   const events = new Map<string, Market[]>();
   for (const m of pre) events.set(eventKey(m), [...(events.get(eventKey(m)) ?? []), m]);
   const evs = [...events.values()].sort((a, b) => (a[0].scheduled_start ?? 0) - (b[0].scheduled_start ?? 0));
@@ -545,6 +546,53 @@ function PositionsScreen({ gg, markets }: { gg: GG; markets: Market[] }) {
   );
 }
 
+function LeaderboardScreen({ me }: { me: string | null }) {
+  const [b, setB] = useState<Board | null>(null);
+  const [err, setErr] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const load = () => fetchBoard().then((x) => alive && (setB(x), setErr(false))).catch(() => alive && setErr(true));
+    load();
+    const id = setInterval(load, 30_000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
+  const short = (w: string) => `${w.slice(0, 4)}…${w.slice(-4)}`;
+  const money = (v: number) => `${v < 0 ? "−" : v > 0 ? "+" : ""}$${Math.abs(v).toFixed(2)}`;
+  if (!b) return <div className="empty" style={{ marginTop: 20 }}>{err ? t("Stats unavailable, retrying…") : t("Loading…")}</div>;
+  const kpi = (label: string, v: string) => (
+    <div className="cut-s" style={{ background: "#0E131A", padding: "10px 8px", textAlign: "center" }}>
+      <div className="num" style={{ fontSize: 18, fontWeight: 800 }}>{v}</div>
+      <div style={{ fontSize: 9, letterSpacing: ".14em", color: "#7C8A9A", marginTop: 2 }}>{label.toUpperCase()}</div>
+    </div>
+  );
+  return (
+    <>
+      <Sec title={t("On-chain activity")} note="pm-AMM · devnet" />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 8, padding: "0 12px" }}>
+        {kpi(t("Traders"), String(b.users))}
+        {kpi(t("Trades"), String(b.trades))}
+        {kpi(t("Volume"), `$${b.volumeUsdc.toFixed(0)}`)}
+        {kpi(t("Fees to LPs"), `$${b.feesUsdc.toFixed(2)}`)}
+      </div>
+      <Sec title={t("Leaderboard")} note={t("P&L, test USDC")} />
+      {b.leaders.length === 0 && <div className="empty">{t("No trades yet — be the first on a live DreamLeague game.")}</div>}
+      <div style={{ display: "grid", gap: 6, padding: "0 12px" }}>
+        {b.leaders.map((l, i) => (
+          <div key={l.wallet} className="cut-s row" style={{ background: l.wallet === me ? "#1C170D" : "#0E131A", borderColor: l.wallet === me ? "#F2B544" : undefined }}>
+            <span className="num" style={{ width: 26, fontWeight: 800, color: i < 3 ? "#F2B544" : "#7C8A9A" }}>{i + 1}</span>
+            <div className="row-main" style={{ minWidth: 0 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.name ?? short(l.wallet)}{l.wallet === me ? ` · ${t("you")}` : ""}</span>
+              <span style={{ fontSize: 10, color: "#7C8A9A" }}>{l.trades} {t("trades")} · ${l.volume.toFixed(0)} {t("volume")}</span>
+            </div>
+            <span className="num" style={{ fontWeight: 800, color: l.pnl >= 0 ? "#3FE0C5" : "#FF8A5C" }}>{money(l.pnl)}</span>
+          </div>
+        ))}
+      </div>
+      <p className="note" style={{ padding: "10px 16px" }}>{t("Counted from on-chain pm-AMM transactions. Open positions at the current pool price.")}</p>
+    </>
+  );
+}
+
 function SignInCard({ gg }: { gg: GG }) {
   return (
     <div className="cut card" style={{ margin: "16px 12px", textAlign: "center" }}>
@@ -604,6 +652,7 @@ export default function App() {
     if (seg === "r" && arg) return <SettledScreen pda={arg} markets={markets} />;
     if (seg === "p") return <PositionsScreen gg={gg} markets={markets} />;
     if (seg === "w") return <WalletScreen gg={gg} />;
+    if (seg === "l") return <LeaderboardScreen me={gg.address} />;
     return <Home markets={markets} live={live} now={now} onTrade={onTrade} />;
   }, [markets, live, err, seg, arg, now, hist, gg]);
 
@@ -615,7 +664,7 @@ export default function App() {
       <nav className="nav">
         <a href="#/" className={!seg || "mer".includes(seg) ? "on" : ""}><Ic d="M4 7l4-3h8l4 3v10l-4 3H8l-4-3z" />{t("Matches")}</a>
         <a href="#/p" className={seg === "p" ? "on" : ""}><Ic d="M4 19V10M10 19V5M16 19v-6M2 19h20" />{t("Positions")}</a>
-        <a href="#/" ><Ic d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z" />{t("Leaderboard")}</a>
+        <a href="#/l" className={seg === "l" ? "on" : ""}><Ic d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z" />{t("Leaderboard")}</a>
         <a href="#/w" className={seg === "w" ? "on" : ""}><Ic d="M3 7h18v12H3zM16 13h2" />{t("Wallet")}</a>
       </nav>
       {trade && <TradeSheet m={trade.m} side={trade.side} gg={gg} onClose={() => setTrade(null)} />}

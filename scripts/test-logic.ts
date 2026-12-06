@@ -4,6 +4,7 @@ import { decide, decidePre, linkFinished, linkGame, marketName, planOpen, preNam
 import { parseLive, parsePostMatch, parseProMatches, type PostMatch } from "../src/feed/opendota";
 import { onlyLeagues, parseEvents, sameTeam } from "../src/feed/schedule";
 import { parseSteamLive } from "../src/feed/steam";
+import { tradesFromTx, board } from "../src/indexer";
 import { planKeeper, priceAfterBuy, type PoolView } from "../src/keeper";
 import { priceFromReserves } from "@pm-amm/sdk/math";
 
@@ -209,6 +210,26 @@ t("keeper: no trade inside band, moves toward fair, respects cap", () => {
   if (down.side !== "no" || down.to > 0.4) throw new Error(`down ${JSON.stringify(down)}`);
   const capped = planKeeper(pool, 0.9, 0.03, 1)!;
   if (capped.usdc !== 1 || priceAfterBuy(pool, "yes", 1) !== capped.to) throw new Error(`cap ${JSON.stringify(capped)}`);
+});
+
+t("indexer: buy, sell, claim from token balance deltas; vaults and creator ignored", () => {
+  const W = "UserWallet111", A = "Creator111", V = "VaultPda111";
+  const mints = { usdc: "USDC", yes: "YES", no: "NO" };
+  const bal = (owner: string, mint: string, ui: number) => ({ owner, mint, uiTokenAmount: { uiAmount: ui } });
+  const isUser = (o: string) => o !== V;
+  const notUsers = new Set([A]);
+  const buy = tradesFromTx({ sig: "s1", ts: 1, logs: ["Program log: Instruction: Swap"],
+    pre: [bal(W, "USDC", 100), bal(A, "USDC", 0), bal(V, "USDC", 50)],
+    post: [bal(W, "USDC", 90), bal(W, "YES", 19.6), bal(A, "USDC", 0.1), bal(V, "USDC", 59.9)] }, "M", mints, notUsers, isUser);
+  if (buy.length !== 1 || buy[0].kind !== "buy" || buy[0].side !== "yes" || buy[0].usdc !== -10 || buy[0].yes !== 19.6) throw new Error(JSON.stringify(buy));
+  const sell = tradesFromTx({ sig: "s2", ts: 2, logs: ["Program log: Instruction: Swap"],
+    pre: [bal(W, "USDC", 90), bal(W, "YES", 19.6)], post: [bal(W, "USDC", 94), bal(W, "YES", 9.6)] }, "M", mints, notUsers, isUser);
+  if (sell[0].kind !== "sell" || sell[0].usdc !== 4) throw new Error(JSON.stringify(sell));
+  const claim = tradesFromTx({ sig: "s3", ts: 3, logs: ["Program log: Instruction: ClaimWinnings"],
+    pre: [bal(W, "USDC", 94), bal(W, "YES", 9.6)], post: [bal(W, "USDC", 103.6), bal(W, "YES", 0)] }, "M", mints, notUsers, isUser);
+  if (claim[0].kind !== "claim" || claim[0].usdc !== 9.6) throw new Error(JSON.stringify(claim));
+  const lp = tradesFromTx({ sig: "s4", ts: 4, logs: ["Program log: Instruction: DepositLiquidity"], pre: [bal(W, "USDC", 1)], post: [bal(W, "USDC", 0)] }, "M", mints, notUsers, isUser);
+  if (lp.length) throw new Error("LP counted as trade");
 });
 
 console.log(`\n${n} tests passed`);

@@ -11,7 +11,8 @@
  *   GET /api/markets          all markets from the journal + current on-chain YES price (cached 10 s)
  *   GET /api/markets/:pda     one market
  *   GET /api/live             live Dota games (OpenDota, cached 20 s)
- *   GET /api/stats            totals for the public stats page
+ *   GET /api/stats            totals for the public stats page (markets + on-chain trading)
+ *   GET /api/leaderboard      users ranked by P&L, from the on-chain trade index (src/indexer.ts)
  *
  * Run: GG_CLUSTER=devnet GG_API_PORT=8787 npm run api   (put it behind your nginx at /live-api/)
  */
@@ -21,7 +22,8 @@ import path from "path";
 import { PublicKey } from "@solana/web3.js";
 import { i80f48ToNumber, priceFromReserves } from "@pm-amm/sdk/math";
 import { cfg } from "./config";
-import { makeReadOnlyClient } from "./chain";
+import { makeConnection, makeReadOnlyClient } from "./chain";
+import { board, indexOnce, setName } from "./indexer";
 import { fetchLiveGames } from "./feed/opendota";
 import { TxError, buildBuy, buildSell, buildClaim, sendSigned, faucet, portfolio, sponsorStatus } from "./tx";
 
@@ -70,6 +72,25 @@ async function pollLive() {
 }
 pollLive();
 setInterval(pollLive, 20_000);
+
+// on-chain trade index: every 60 s, new transactions of every market
+const conn = makeConnection();
+async function runIndex() {
+  try {
+    await indexOnce(conn, client, readJournal().markets);
+    cache.delete("board");
+  } catch (e) {
+    console.error("indexer:", e instanceof Error ? e.message : e);
+  }
+}
+setTimeout(runIndex, 3_000);
+setInterval(runIndex, 60_000);
+
+async function boardNow() {
+  const ms = (await cached("markets", 5_000, marketsWithPrices)) as any[];
+  const prices = new Map<string, number | null>(ms.map((m) => [m.market, m.price?.yes ?? null]));
+  return board(prices, ms);
+}
 
 function readJournal(): { markets: any[] } {
   try {
@@ -148,6 +169,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "OPTIONS") return send(res, 204, {});
     if (req.method === "POST") {
       const body = await readBody(req);
+      if (body?.wallet && body?.name) {
+        try { setName(String(body.wallet), body.name); } catch { /* display name is optional */ }
+      }
       if (p === "/api/tx/buy") return send(res, 200, await buildBuy(body));
       if (p === "/api/tx/sell") return send(res, 200, await buildSell(body));
       if (p === "/api/tx/claim") return send(res, 200, await buildClaim(body));
@@ -177,16 +201,23 @@ const server = http.createServer(async (req, res) => {
       const id = p.split("/")[3];
       return send(res, 200, { match_id: id, points: history.get(id)?.pts ?? [] });
     }
+    if (p === "/api/leaderboard") {
+      const b = await cached("board", 30_000, boardNow);
+      return send(res, 200, { ...b, leaders: b.leaders.slice(0, 50) });
+    }
     if (p === "/api/stats") {
       const ms = readJournal().markets;
       const by = (s: string) => ms.filter((m: any) => m.status === s).length;
+      const b = await cached("board", 30_000, boardNow);
       return send(res, 200, {
         cluster: cfg.cluster,
+        trading: { users: b.users, trades: b.trades, volume_usdc: b.volumeUsdc, fees_usdc: b.feesUsdc, markets_traded: b.markets, since: b.since },
         markets_total: ms.length,
         open: by("open"),
         closed_awaiting_resolution: by("closed"),
         resolved: by("resolved"),
         manual_review: by("manual"),
+        voided: by("void"),
         last_resolutions: ms.filter((m: any) => m.resolution).slice(0, 20).map((m: any) => ({ name: m.name, side: m.resolution.side, memo_tx: m.resolution.memo_tx, resolve_tx: m.resolution.resolve_tx })),
       });
     }
