@@ -18,6 +18,13 @@ GG Live solves both sides:
 - **Pricing without market makers** — the pm-AMM quotes a price on any market from a small seed.
 - **Settlement without humans** — a resolver settles each market from game data and publishes a receipt anyone can verify.
 
+## Why Solana
+
+- **Markets live minutes, not months.** A live market opens around 3:00 game time and closes at 20:00. That only works on a chain where a trade confirms in about a second and costs a fraction of a cent — and where the AMM is a program anyone can call, not our server.
+- **Hundreds of small markets.** Creating, re-pricing and settling a market per game is cheap enough on Solana that the bot does it for every DreamLeague map, with an SPL Memo receipt each time.
+- **Users never touch SOL.** Solana lets a sponsor be the fee payer and rent payer of a transaction the user signs, so a Telegram user trades with an embedded wallet and zero SOL.
+- **Positions are plain SPL tokens** in the user's own wallet: exportable to Phantom, claimable without us.
+
 ## Markets
 
 | Market | YES if | Type |
@@ -51,7 +58,9 @@ The user's wallet is a Privy embedded Solana wallet created at Telegram sign-in.
 
 1. **Live snapshot** with game time inside [checkpoint, checkpoint + 60 s], or
 2. **Match data** after the game (OpenDota: per-minute gold advantage, objectives, score), or
-3. **Manual review** if no data arrives in 3 h.
+3. **One more 24 h window** with a replay parse requested from OpenDota, then **manual review**.
+
+Markets that cannot be settled fairly are marked **void** and never get an invented result: the series was never played, or the map started while the market was still open. LP seed in a void market is withdrawn (it is not resolved, so the program allows it); a trader's position in a void market stays unresolved — the pm-AMM program has no refund path, which is fine on devnet and is the first thing to solve before real money.
 
 Every resolution is followed by an SPL Memo:
 `gg-live v1|<kind>|match=<id>|market=<pda>|side=<yes|no>|sha256=<hash of the evidence JSON>`.
@@ -98,8 +107,16 @@ Main settings (env): `GG_CLUSTER` (devnet|mainnet, mainnet also needs `GG_I_UNDE
 - [x] Live data straight from Valve; tournament filter (currently DreamLeague Season 30)
 - [x] Telegram Mini App: Telegram sign-in, embedded Solana wallet, buy / sell / claim with sponsored fees
 - [x] Fair-value keeper for live markets
-- [ ] Public stats page in the app
+- [x] Public stats and leaderboard, counted from on-chain pm-AMM transactions
+- [x] Test-USDC faucet with a fallback reserve (the shared pm-AMM devnet faucet has a daily cap)
 - [ ] Opening prices from bookmaker consensus
+- [ ] Mainnet
+
+## Traction (devnet, live numbers)
+
+Everything below is recomputed from on-chain transactions by the indexer (`src/indexer.ts`): live at [`/live-api/api/stats`](https://live.gg-terminal.com/live-api/api/stats) and [`/live-api/api/leaderboard`](https://live.gg-terminal.com/live-api/api/leaderboard). The bot's own transactions (market creation, keeper, settlement) are never counted as users.
+
+As of December 6, 2026: **151 markets created and 138 settled automatically** with on-chain receipts, **5 traders, 12 trades, $295 volume** in test USDC — the first users came from a single social-media story, with no paid promotion.
 
 ## Built during the hackathon
 
@@ -112,6 +129,7 @@ Everything in this repository was written during the hackathon, starting Decembe
 - Valve Steam Web API (`GetLiveLeagueGames`) — live game state
 - [OpenDota API](https://docs.opendota.com) — post-match data and objectives for settlement
 - Polymarket Gamma API — public match schedule
+- [Helius](https://helius.dev) — Solana devnet RPC
 - Solana web3.js, SPL Token, SPL Memo; Vite, React
 
 ## Risks we take seriously
