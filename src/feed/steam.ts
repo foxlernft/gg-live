@@ -16,28 +16,31 @@ export function parseSteamLive(body: any, now = Math.floor(Date.now() / 1000)): 
   const out: LiveGame[] = [];
   for (const g of games) {
     const sb = g?.scoreboard;
-    if (!g?.match_id || !sb || typeof sb.duration !== "number" || sb.duration <= 0) continue; // draft / not started
-    const rnw = sumNw(sb.radiant?.players);
-    const dnw = sumNw(sb.dire?.players);
+    if (!g?.match_id) continue;
+    // draft / pre-game: no scoreboard yet or duration 0 — still listed (game time 0) so the app can show "Draft";
+    // markets only open from openFromSec, so nothing trades on it
+    const dur = typeof sb?.duration === "number" && sb.duration > 0 ? sb.duration : 0;
+    const rnw = sumNw(sb?.radiant?.players);
+    const dnw = sumNw(sb?.dire?.players);
     out.push({
       matchId: String(g.match_id),
       leagueId: Number(g.league_id || 0),
-      gameTimeSec: Math.floor(sb.duration),
+      gameTimeSec: Math.floor(dur),
       radiantLead: rnw - dnw,
       radiantName: String(g.radiant_team?.team_name || "Radiant"),
       direName: String(g.dire_team?.team_name || "Dire"),
-      radiantScore: Number(sb.radiant?.score || 0),
-      direScore: Number(sb.dire?.score || 0),
+      radiantScore: Number(sb?.radiant?.score || 0),
+      direScore: Number(sb?.dire?.score || 0),
       fetchedAt: now,
       raw: {
         source: "steam:GetLiveLeagueGames",
         match_id: g.match_id,
         league_id: g.league_id,
-        duration: sb.duration,
+        duration: dur,
         radiant_net_worth: rnw,
         dire_net_worth: dnw,
-        radiant_score: sb.radiant?.score,
-        dire_score: sb.dire?.score,
+        radiant_score: sb?.radiant?.score,
+        dire_score: sb?.dire?.score,
         radiant_team: g.radiant_team?.team_name,
         dire_team: g.dire_team?.team_name,
         stream_delay_s: g.stream_delay_s,

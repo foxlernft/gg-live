@@ -25,7 +25,7 @@ import { cfg } from "./config";
 import { makeConnection, makeReadOnlyClient } from "./chain";
 import { board, indexOnce, setName } from "./indexer";
 import { fetchLiveGames } from "./feed/opendota";
-import { TxError, buildBuy, buildSell, buildClaim, sendSigned, faucet, portfolio, sponsorStatus } from "./tx";
+import { TxError, buildBuy, buildSell, buildClaim, sendSigned, faucet, portfolio, sponsorStatus, refillReserve } from "./tx";
 
 const PORT = Number(process.env.GG_API_PORT || 8787);
 const ORIGIN = process.env.GG_API_ORIGIN || "*"; // set to https://app.gg-terminal.com in production
@@ -84,6 +84,13 @@ async function runIndex() {
   }
 }
 setTimeout(runIndex, 3_000);
+
+// keep a reserve of test USDC on the sponsor for when the pm-AMM faucet is capped
+async function refill() {
+  try { console.log(`faucet reserve refill: ${await refillReserve()}`); } catch (e) { console.error("refill:", e); }
+}
+setTimeout(refill, 10_000);
+setInterval(refill, 3600_000 + 60_000);
 setInterval(runIndex, 60_000);
 
 async function boardNow() {

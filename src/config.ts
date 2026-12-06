@@ -56,9 +56,9 @@ export const cfg = {
   sigmaGold: num("GG_SIGMA_GOLD", 80),
   // fair-value keeper on live markets: off = GG_KEEPER=off
   keeper: process.env.GG_KEEPER !== "off",
-  keeperBand: num("GG_KEEPER_BAND", 0.03), // act when |pool − fair| > 3 pp
-  keeperStepUsdc: num("GG_KEEPER_STEP_USDC", 15), // max per trade
-  keeperMarketUsdc: num("GG_KEEPER_MARKET_USDC", 80), // max total per market
+  keeperBand: num("GG_KEEPER_BAND", 0.05), // act when |pool − fair| > 3 pp
+  keeperStepUsdc: num("GG_KEEPER_STEP_USDC", 5), // max per trade
+  keeperMarketUsdc: num("GG_KEEPER_MARKET_USDC", 20), // max total per market
   // Pre-match markets on map 1 of scheduled series (schedule: Polymarket Gamma)
   preEnabled: process.env.GG_PRE !== "no",
   preOpenLeadSec: num("GG_PRE_LEAD_SEC", 6 * 3600), // open when the series starts within this window

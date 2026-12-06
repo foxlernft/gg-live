@@ -11,11 +11,12 @@ import fs from "fs";
  *
  * Run:  GG_CLUSTER=devnet npm run bot        (add --once for a single cycle)
  */
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PublicKey } from "@solana/web3.js";
 import { BN } from "@anchor-lang/core";
 import { mapAnchorError } from "@pm-amm/sdk";
 import { cfg, loadKeypair } from "./config";
-import { makeClient, sendMemo, sha256Hex, txUrl, accountUrl, usdcBalance } from "./chain";
+import { makeClient, makeConnection, sendMemo, sha256Hex, txUrl, accountUrl, usdcBalance } from "./chain";
 import { fetchLiveGames, fetchPostMatch, fetchProMatches, requestParse, type LiveGame, type PostMatch, type ProMatch } from "./feed/opendota";
 import { fetchUpcoming, sameTeam, type Scheduled } from "./feed/schedule";
 import { fetchSteamLive } from "./feed/steam";
@@ -34,6 +35,7 @@ const errMsg = (e: unknown) => {
 
 const kp = loadKeypair();
 const client = makeClient(kp);
+const connection = makeConnection();
 
 let schedule: Scheduled[] = [];
 let scheduleAt = 0;
@@ -288,6 +290,8 @@ async function resolveAll(state: State) {
     }
     const evidence = { v: 1, rule: ruleText(m), market: m.marketPda, match_id: m.matchId, source: d.source, data: d.evidence };
     const hash = sha256Hex(JSON.stringify(evidence));
+    await withdrawBeforeResolve(m);
+    save(state);
     try {
       const resolveSig = await client.send.resolveMarket(new PublicKey(m.marketPda), d.side);
       m.resolution = { side: d.side, source: d.source, evidence, sha256: hash, resolveSig, resolvedAt: now() };
@@ -308,8 +312,21 @@ async function resolveAll(state: State) {
   }
 }
 
-/** Pull our seed liquidity back after resolution (best effort; each step independent). */
-async function recoverSeed(m: MarketRec) {
+/**
+ * LP exit, in the order the pm-AMM program allows:
+ *  before resolution: withdraw_liquidity (fails with MarketAlreadyResolved afterwards) -> YES+NO tokens,
+ *                     redeem_pair on the matched amount -> USDC;
+ *  after resolution:  claim_lp_residuals (allowed any time) -> claim_winnings for the winning side.
+ */
+async function tokenBal(mint: PublicKey): Promise<bigint> {
+  try {
+    const a = await connection.getTokenAccountBalance(getAssociatedTokenAddressSync(mint, kp.publicKey));
+    return BigInt(a.value.amount);
+  } catch {
+    return 0n;
+  }
+}
+async function withdrawBeforeResolve(m: MarketRec) {
   const market = new PublicKey(m.marketPda);
   m.lp = m.lp || {};
   try {
@@ -320,14 +337,24 @@ async function recoverSeed(m: MarketRec) {
     m.lp.error = `withdraw: ${errMsg(e)}`;
   }
   try {
-    m.lp.claimSig = await client.send.claimWinnings(market);
+    const pair = [await tokenBal(client.yesMint(market)), await tokenBal(client.noMint(market))].reduce((a, b) => (a < b ? a : b));
+    if (pair > 0n) m.lp.redeemSig = await client.send.redeemPair(market, new BN(pair.toString()));
   } catch (e) {
-    m.lp.error = `${m.lp.error ?? ""} claim: ${errMsg(e)}`.trim();
+    m.lp.error = `${m.lp.error ?? ""} redeem: ${errMsg(e)}`.trim();
   }
+}
+async function recoverSeed(m: MarketRec) {
+  const market = new PublicKey(m.marketPda);
+  m.lp = m.lp || {};
   try {
     m.lp.residualSig = await client.send.claimLpResiduals(market);
   } catch {
-    /* nothing to claim is normal */
+    /* nothing pending is normal */
+  }
+  try {
+    m.lp.claimSig = await client.send.claimWinnings(market);
+  } catch (e) {
+    m.lp.error = `${m.lp.error ?? ""} claim: ${errMsg(e)}`.trim();
   }
 }
 

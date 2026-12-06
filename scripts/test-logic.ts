@@ -186,7 +186,7 @@ t("league filter keeps only DreamLeague", () => {
   if (kept.join(",") !== "pm1,pm3") throw new Error(`got ${kept}`);
 });
 
-t("steam live: net-worth lead, skip draft, dedupe", () => {
+t("steam live: net-worth lead, draft listed at 0, dedupe", () => {
   const p = (nw: number) => ({ net_worth: nw });
   const g = parseSteamLive({ result: { games: [
     { match_id: 9, league_id: 20635, radiant_team: { team_name: "PARIVISION" }, dire_team: { team_name: "Team Lynx" },
@@ -194,7 +194,8 @@ t("steam live: net-worth lead, skip draft, dedupe", () => {
     { match_id: 9, league_id: 20635, scoreboard: { duration: 900, radiant: { players: [] }, dire: { players: [] } } },
     { match_id: 10, league_id: 20635, scoreboard: { duration: 0 } },
   ] } });
-  if (g.length !== 1) throw new Error(`len ${g.length}`);
+  if (g.length !== 2) throw new Error(`len ${g.length}`);
+  if (g.find((x) => x.matchId === "10")?.gameTimeSec !== 0) throw new Error("draft game should be listed at 0");
   if (g[0].radiantLead !== 4000 || g[0].gameTimeSec !== 1200 || g[0].radiantName !== "PARIVISION") throw new Error(JSON.stringify(g[0]));
 });
 

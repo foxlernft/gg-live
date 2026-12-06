@@ -16,7 +16,9 @@
     "sponsor": "tsx scripts/sponsor.ts",
     "tx-e2e": "tsx scripts/tx-e2e.ts",
     "tg": "tsx src/tg.ts",
-    "steam-check": "tsx scripts/steam-check.ts"
+    "steam-check": "tsx scripts/steam-check.ts",
+    "reserve": "tsx scripts/reserve.ts",
+    "recover": "tsx scripts/recover.ts"
   },
   "dependencies": {
     "@anchor-lang/core": "^1.0.0",

@@ -1,5 +1,8 @@
 // Tiny RU/EN dictionary. Default English; RU via the header switch (saved in localStorage).
 const RU: Record<string, string> = {
+  "Draft": "Драфт",
+  "test USDC on the way": "тестовых USDC уже летят",
+  "Get test USDC": "Получить тестовые USDC",
   "void — not settled": "аннулирован — без расчёта",
   "Stats unavailable, retrying…": "Статистика недоступна, пробуем ещё…",
   "On-chain activity": "Активность в блокчейне",

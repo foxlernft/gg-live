@@ -35,7 +35,7 @@ const TXT: Record<L, { desc: string; short: string; start: (name: string) => str
       `<b>GG Live</b> is a prediction market for what happens <i>inside</i> a Dota 2 match — not just who wins.\n\n` +
       `<b>How it works</b>\n` +
       `1. Open the app and sign in with Telegram — a Solana wallet is created for you.\n` +
-      `2. Tap <b>Get 1000 test USDC</b> in the Wallet tab.\n` +
+      `2. Tap <b>Get test USDC</b> in the Wallet tab.\n` +
       `3. Pick a market — Roshan before 20:00, first blood, first tower, net-worth lead — and buy YES or NO.\n` +
       `4. Sell any time before the market closes, or hold: when the game data is in, the market settles itself and you claim the payout.\n\n` +
       `⚡ Gas is on us — you never need SOL.\n` +
@@ -71,15 +71,22 @@ const TXT: Record<L, { desc: string; short: string; start: (name: string) => str
   },
 };
 
-const langOf = (code?: string): L => (code && /^(ru|uk|be)/i.test(code) ? "ru" : "en");
+// English for everyone (the app is English by default too); the RU texts stay for a future switch.
+const langOf = (_code?: string): L => "en";
 const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
 const keyboard = (l: L) => ({
   inline_keyboard: [[{ text: TXT[l].open, web_app: { url: APP_URL } }], [{ text: TXT[l].how, url: REPO }]],
 });
 
 async function setupProfile() {
-  for (const l of ["en", "ru"] as L[]) {
-    const language_code = l === "en" ? undefined : l;
+  // drop the per-language Russian texts set by earlier versions, so every client shows English
+  for (const code of ["ru", "uk", "be"]) {
+    await call("setMyDescription", { description: "", language_code: code });
+    await call("setMyShortDescription", { short_description: "", language_code: code });
+    await call("deleteMyCommands", { language_code: code });
+  }
+  for (const l of ["en"] as L[]) {
+    const language_code = undefined;
     await call("setMyDescription", { description: TXT[l].desc, language_code });
     await call("setMyShortDescription", { short_description: TXT[l].short, language_code });
     await call("setMyCommands", {

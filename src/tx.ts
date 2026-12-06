@@ -24,6 +24,7 @@ import {
 } from "@solana/web3.js";
 import {
   TOKEN_PROGRAM_ID,
+  createTransferInstruction,
   createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
@@ -265,22 +266,75 @@ export async function sendSigned(body: any) {
   return { signature: sig };
 }
 
-// ---- faucet (devnet only): proxies the pm-AMM devnet mock-USDC faucet ----
+// ---- faucet (devnet only) ----
+// 1) the pm-AMM devnet mock-USDC faucet (1000 per call); 2) if it is capped or down, our own reserve:
+//    the sponsor wallet sends GG_FAUCET_FALLBACK_USDC from its mUSDC balance (once per wallet per day).
+//    The reserve refills itself from the pm-AMM faucet every hour (refillReserve, called by the API).
+const FALLBACK_USDC = Number(process.env.GG_FAUCET_FALLBACK_USDC || 100);
 const faucetHits = new Map<string, number>();
+async function pmFaucet(wallet: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const r = await fetch("https://pm-amm-devnet.vercel.app/api/faucet", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wallet }),
+    });
+    const j: any = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true } : { ok: false, error: j?.error || `HTTP ${r.status}` };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 export async function faucet(body: any) {
   if (cfg.cluster !== "devnet") throw new TxError(403, "faucet is devnet only");
   const user = parseWallet(body.wallet);
-  const last = faucetHits.get(user.toBase58()) ?? 0;
-  if (Date.now() - last < 3600_000) throw new TxError(429, "faucet: once per hour");
-  const r = await fetch("https://pm-amm-devnet.vercel.app/api/faucet", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ wallet: user.toBase58() }),
-  });
-  const j: any = await r.json().catch(() => ({}));
-  if (!r.ok) throw new TxError(502, j?.error || `faucet HTTP ${r.status}`);
-  faucetHits.set(user.toBase58(), Date.now());
-  return { ok: true, result: j };
+  const key = user.toBase58();
+  const last = faucetHits.get(key) ?? 0;
+  if (Date.now() - last < 3600_000) throw new TxError(429, "Test USDC already sent — try again in an hour");
+  const pm = await pmFaucet(key);
+  if (pm.ok) {
+    faucetHits.set(key, Date.now());
+    return { ok: true, source: "pm-amm", usdc: 1000 };
+  }
+  // fallback: our reserve
+  if (Date.now() - last < 24 * 3600_000 && last) throw new TxError(429, "Test USDC already sent today");
+  const sp = await requireSponsor();
+  const mint = cfg.usdcMint;
+  const from = getAssociatedTokenAddressSync(mint, sp.publicKey);
+  let have = 0;
+  try {
+    have = Number((await connection.getTokenAccountBalance(from)).value.uiAmount ?? 0);
+  } catch { /* no reserve account yet */ }
+  if (have < FALLBACK_USDC) throw new TxError(503, "Test USDC is out for now — try again in an hour");
+  const to = getAssociatedTokenAddressSync(mint, user);
+  const tx = new Transaction().add(
+    ComputeBudgetProgram.setComputeUnitPrice({ microLamports: CU_PRICE }),
+    createAssociatedTokenAccountIdempotentInstruction(sp.publicKey, to, user, mint),
+    createTransferInstruction(from, to, sp.publicKey, Math.round(FALLBACK_USDC * 1e6)),
+  );
+  const sig = await connection.sendTransaction(tx, [sp], { skipPreflight: false });
+  await connection.confirmTransaction(sig, "confirmed");
+  faucetHits.set(key, Date.now());
+  return { ok: true, source: "gg-live-reserve", usdc: FALLBACK_USDC, signature: sig };
+}
+
+/** Top up the sponsor's mUSDC reserve from the pm-AMM faucet (call hourly). */
+export async function refillReserve(): Promise<string> {
+  const sp = loadSponsor();
+  if (!sp || cfg.cluster !== "devnet") return "skip";
+  const r = await pmFaucet(sp.publicKey.toBase58());
+  return r.ok ? "ok" : `failed: ${r.error}`;
+}
+
+export async function reserveUsdc(): Promise<number> {
+  const sp = loadSponsor();
+  if (!sp) return 0;
+  try {
+    return Number((await connection.getTokenAccountBalance(getAssociatedTokenAddressSync(cfg.usdcMint, sp.publicKey))).value.uiAmount ?? 0);
+  } catch {
+    return 0;
+  }
 }
 
 // ---- portfolio: USDC + YES/NO balances for every market in the journal ----
@@ -308,5 +362,5 @@ export async function sponsorStatus() {
   const sp = loadSponsor();
   if (!sp) return { enabled: false };
   const bal = await connection.getBalance(sp.publicKey);
-  return { enabled: true, sponsor: sp.publicKey.toBase58(), sol: bal / LAMPORTS_PER_SOL, maxTradeUsdc: MAX_TRADE_USDC };
+  return { enabled: true, sponsor: sp.publicKey.toBase58(), sol: bal / LAMPORTS_PER_SOL, maxTradeUsdc: MAX_TRADE_USDC, reserveUsdc: await reserveUsdc() };
 }

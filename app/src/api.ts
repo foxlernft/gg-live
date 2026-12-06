@@ -102,7 +102,7 @@ export interface Leader { wallet: string; name: string | null; pnl: number; volu
 export interface Board { users: number; trades: number; volumeUsdc: number; feesUsdc: number; markets: number; since: number | null; leaders: Leader[] }
 export const fetchBoard = () => get<Board>("/leaderboard");
 export const txSend = (tx: string) => post<{ signature: string }>("/tx/send", { tx });
-export const faucet = (wallet: string) => post<{ ok: boolean }>("/faucet", { wallet });
+export const faucet = (wallet: string) => post<{ ok: boolean; usdc?: number }>("/faucet", { wallet });
 
 export const b64ToBytes = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
 export const bytesToB64 = (u: Uint8Array) => {

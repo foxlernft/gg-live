@@ -46,7 +46,7 @@ export interface MarketRec {
     memoSig?: string;
     resolvedAt: number;
   };
-  lp?: { withdrawSig?: string; claimSig?: string; residualSig?: string; error?: string };
+  lp?: { withdrawSig?: string; redeemSig?: string; claimSig?: string; residualSig?: string; error?: string; recoveredAt?: number };
   note?: string;
   retryFrom?: number; // manual market given another settlement window from this time
   keeper?: { spentUsdc: number; trades: number; lastAt?: number; lastSig?: string };

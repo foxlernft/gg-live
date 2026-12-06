@@ -24,7 +24,7 @@ function useData() {
         setLive(l.games);
         for (const g of l.games) {
           const h = (hist.current[g.matchId] ||= []);
-          if (!h.length || h[h.length - 1].gt !== g.gameTimeSec) h.push({ gt: g.gameTimeSec, lead: g.radiantLead });
+          if (g.gameTimeSec > 0 && (!h.length || h[h.length - 1].gt !== g.gameTimeSec)) h.push({ gt: g.gameTimeSec, lead: g.radiantLead });
           if (h.length > 400) h.shift();
         }
         setErr(false);
@@ -265,7 +265,7 @@ function FeatCard({ g, m }: { g: LiveGame; m?: Market }) {
   const lead = g.radiantLead;
   return (
     <a href={`#/m/${g.matchId}`} className="cut feat">
-      <div className="meta"><span>{leagueName(g.leagueId)}</span><span className="num gold" style={{ fontWeight: 800 }}>{clock(g.gameTimeSec)}</span></div>
+      <div className="meta"><span>{leagueName(g.leagueId)}</span><span className="num gold" style={{ fontWeight: 800 }}>{g.gameTimeSec > 0 ? clock(g.gameTimeSec) : t("Draft")}</span></div>
       <div className="teams" style={{ marginTop: 10 }}>
         <div className="team"><span className="side rad">RADIANT</span><span className="tname">{g.radiantName}</span></div>
         <div className="score"><span className="r">{g.radiantScore}</span><span className="s">:</span><span className="d">{g.direScore}</span></div>
@@ -291,7 +291,7 @@ function LiveRow({ g, m }: { g: LiveGame; m?: Market }) {
         <div className="bar" style={{ height: 3 }}><div className="y" style={{ width: `${Math.min(90, Math.max(10, 50 + g.radiantLead / 400))}%` }} /><div className="n" /></div>
       </div>
       <div className="row-side">
-        <span className="num gold" style={{ fontSize: 12, fontWeight: 800 }}>{clock(g.gameTimeSec)}</span>
+        <span className="num gold" style={{ fontSize: 12, fontWeight: 800 }}>{g.gameTimeSec > 0 ? clock(g.gameTimeSec) : t("Draft")}</span>
         <span style={{ fontSize: 10, color: "#7C8A9A" }}>{LEAGUES[g.leagueId] ?? (g.leagueId ? `L${g.leagueId}` : "pub")}</span>
         {m && <span style={{ fontSize: 10, color: "#3FE0C5", fontWeight: 700 }}>{t("YES")} {cents(yesPrice(m))}</span>}
       </div>
@@ -323,7 +323,7 @@ function MatchScreen({ id, live, markets, hist, now, onTrade }: { id: string; li
             <div className="team"><span className="side rad">RADIANT</span><span className="tname">{g.radiantName}</span></div>
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
               <span className="score"><span className="r">{g.radiantScore}</span><span className="s">/</span><span className="d">{g.direScore}</span></span>
-              <span className="num gold" style={{ fontSize: 13, fontWeight: 800 }}>{clock(g.gameTimeSec)}</span>
+              <span className="num gold" style={{ fontSize: 13, fontWeight: 800 }}>{g.gameTimeSec > 0 ? clock(g.gameTimeSec) : t("Draft")}</span>
             </div>
             <div className="team r"><span className="side dire">DIRE</span><span className="tname">{g.direName}</span></div>
           </div>
@@ -441,7 +441,7 @@ function TradeSheet({ m, side, gg, onClose }: { m: Market; side: "yes" | "no"; g
   else if (!gg.ready) cta = <button className="cut cta" disabled>{t("Loading…")}</button>;
   else if (!gg.authenticated) cta = <button className="cut cta" onClick={() => gg.login()}>{t("Sign in with Telegram")}</button>;
   else if (!gg.address) cta = <button className="cut cta" disabled>{t("Creating your wallet…")}</button>;
-  else if (gg.pf && usdc < a) cta = <button className="cut cta" disabled={busy !== null} onClick={getUsdc}>{busy === "faucet" ? t("Sending…") : t("Get 1000 test USDC")}</button>;
+  else if (gg.pf && usdc < a) cta = <button className="cut cta" disabled={busy !== null} onClick={getUsdc}>{busy === "faucet" ? t("Sending…") : t("Get test USDC")}</button>;
   else cta = <button className="cut cta" disabled={busy !== null || a < 0.5} onClick={buy}>
     {busy === "build" ? t("Preparing…") : busy === "sign" ? t("Signing…") : `${t("Buy")} ${s === "yes" ? t("YES") : t("NO")} · $${a}`}</button>;
 
@@ -617,8 +617,8 @@ function WalletScreen({ gg }: { gg: GG }) {
         <div style={{ display: "grid", gap: 8, marginTop: 14 }}>
           <button className="cut cta" disabled={busy || !gg.address} onClick={async () => {
             setBusy(true); setMsg(null);
-            try { await faucet(gg.address!); setMsg(t("1000 test USDC on the way")); setTimeout(gg.refresh, 3000); } catch (e) { setMsg(errText(e)); } finally { setBusy(false); }
-          }}>{busy ? t("Sending…") : t("Get 1000 test USDC")}</button>
+            try { const r = await faucet(gg.address!); setMsg(`${r.usdc ?? 1000} ${t("test USDC on the way")}`); setTimeout(gg.refresh, 3000); } catch (e) { setMsg(errText(e)); } finally { setBusy(false); }
+          }}>{busy ? t("Sending…") : t("Get test USDC")}</button>
           <button className="cut-s" style={{ minHeight: 40 }} onClick={() => gg.exportWallet()}>{t("Export key to Phantom")}</button>
           <button className="cut-s" style={{ minHeight: 40 }} onClick={() => gg.logout()}>{t("Sign out")}</button>
         </div>
